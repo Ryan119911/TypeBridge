@@ -718,6 +718,9 @@ namespace TypeBridgeApp
         private bool edgeArmed = true;
         private int edgeHits;
         private int edgeCooldownUntil;
+        private bool hasWatchPoint;
+        private Point lastWatchPoint;
+        private int watchDx, watchDy;
         // 入场后短暂防抖；走进屏幕内部可提前解除，超时也必须允许返回。
         private bool edgeReturnArmed;
         private int trackingStartedTick;
@@ -750,6 +753,7 @@ namespace TypeBridgeApp
                 watching = value;
                 if (value && !wasWatching)
                 {
+                    hasWatchPoint = false;
                     edgeArmed = true;
                     edgeHits = 0;
                 }
@@ -781,6 +785,10 @@ namespace TypeBridgeApp
 
         internal event EventHandler EdgeEntered;
         internal event EventHandler EdgeReturned;
+        internal ScreenLayout Layout { get; set; }
+        internal ScreenPortal EntryPortal { get; private set; }
+        internal ScreenPortal ReturnPortal { get; private set; }
+        internal Point EntryPoint { get; private set; }
 
         /// <summary>
         /// 反向接管期间（Ubuntu 正在用它的键鼠操作本机）监听本机的真实输入。
@@ -823,6 +831,7 @@ namespace TypeBridgeApp
             virtualX = x;
             virtualY = y;
             tracking = true;
+            ReturnPortal = null;
             edgeArmed = false;
             edgeReturnArmed = false;
             trackingStartedTick = Environment.TickCount;
@@ -834,7 +843,7 @@ namespace TypeBridgeApp
         /// </summary>
         private int InsideDistance()
         {
-            switch (switchEdge)
+            switch (Layout != null && EntryPortal != null ? EntryPortal.Side : switchEdge)
             {
                 case "left":
                     return remoteWidth - 1 - virtualX;
@@ -996,6 +1005,9 @@ namespace TypeBridgeApp
         /// <summary>接管瞬间把光标钉到屏幕中心，避免锚点贴近屏幕边缘丢位移。</summary>
         internal void ResetAnchor()
         {
+            Rectangle anchorScreen = Screen.PrimaryScreen.Bounds;
+            anchorX = anchorScreen.Left + anchorScreen.Width / 2;
+            anchorY = anchorScreen.Top + anchorScreen.Height / 2;
             pendingDx = 0;
             pendingDy = 0;
             if (!pinned)
@@ -1087,6 +1099,9 @@ namespace TypeBridgeApp
                 {
                     if (message == WmMouseMove)
                     {
+                        watchDx = hasWatchPoint ? data.X - lastWatchPoint.X : 0;
+                        watchDy = hasWatchPoint ? data.Y - lastWatchPoint.Y : 0;
+                        lastWatchPoint = new Point(data.X, data.Y);
                         bool leftHeld = (GetAsyncKeyState(0x01) & 0x8000) != 0;
                         bool onEdge = AtSwitchEdgeNow(data.X, data.Y);
 
@@ -1109,7 +1124,9 @@ namespace TypeBridgeApp
                             return CallNextHookEx(hook, nCode, wParam, lParam);
                         }
 
-                        if (AtSwitchEdge(data.X, data.Y))
+                        bool enteredEdge = AtSwitchEdge(data.X, data.Y);
+                        hasWatchPoint = true;
+                        if (enteredEdge)
                         {
                             EventHandler entered = EdgeEntered;
                             if (entered != null)
@@ -1142,8 +1159,10 @@ namespace TypeBridgeApp
                                     edgeReturnArmed = true;
                                 // 位置判定：光标推到「和 Windows 相接的那条边」就切回，
                                 // 和 Windows 自己的多屏切换一致——不要求推得快，推到边上就算。
+                                ReturnPortal = Layout == null ? null : Layout.FindRemoteExit(virtualX, virtualY);
                                 if (edgeReturnArmed
-                                    && ShouldReturnToWindows(switchEdge, virtualX, virtualY, remoteWidth, remoteHeight))
+                                    && (Layout == null ? ShouldReturnToWindows(switchEdge, virtualX, virtualY, remoteWidth, remoteHeight)
+                                        : ReturnPortal != null))
                                 {
                                     tracking = false;
                                     pendingDx = 0;
@@ -1260,6 +1279,7 @@ namespace TypeBridgeApp
         /// <summary>光标此刻是否正好压在判定线上（拖动时用，不做三次去抖）。</summary>
         private bool AtSwitchEdgeNow(int x, int y)
         {
+            if (Layout != null) return Layout.FindLocal(new Point(x, y), 1) != null;
             switch (switchEdge)
             {
                 case "left":
@@ -1275,6 +1295,37 @@ namespace TypeBridgeApp
 
         private bool AtSwitchEdge(int x, int y)
         {
+            return AtSwitchEdge(x, y, watchDx, watchDy, hasWatchPoint);
+        }
+
+        internal void ObserveRawMotion(int dx, int dy)
+        {
+            if (Active || !watching || !connected || hook == IntPtr.Zero || Layout == null) return;
+            Point position;
+            if (GetCursorPos(out position))
+                ObserveRawMotion(position, dx, dy, (GetAsyncKeyState(0x01) & 0x8000) != 0);
+        }
+
+        internal void ObserveRawMotion(Point position, int dx, int dy, bool leftHeld)
+        {
+            if (Active || !watching || !connected || hook == IntPtr.Zero || Layout == null
+                || leftHeld || (dx == 0 && dy == 0)) return;
+            if (!AtSwitchEdge(position.X, position.Y, dx, dy, true)) return;
+            EventHandler entered = EdgeEntered;
+            if (entered != null)
+            {
+                Log.Write("edge entry from raw direction: " + EntryPortal.Side);
+                try { entered(this, EventArgs.Empty); }
+                catch { }
+            }
+        }
+
+        private bool AtSwitchEdge(int x, int y, int dx, int dy, bool hasDirection)
+        {
+            // Remember leaving the border even during cooldown. Otherwise a short
+            // return trip can reach the clipped edge before it is armed again.
+            if (!edgeArmed && Layout != null && Layout.FindLocal(new Point(x, y), 4) == null)
+                edgeArmed = true;
             // 刚从 Ubuntu 推回来的一小段时间内不许再切走，否则光标停在边缘
             // 会来回抖。Watching setter 会把 edgeArmed 重置为 true，所以冷却
             // 必须在这里统一把关，不能只依赖 edgeArmed。
@@ -1287,6 +1338,11 @@ namespace TypeBridgeApp
 
             if (!edgeArmed)
             {
+                if (Layout != null)
+                {
+                    if (Layout.FindLocal(new Point(x, y), 4) == null) edgeArmed = true;
+                    return false;
+                }
                 const int margin = 4;
                 bool away = x > screenBounds.Left + margin && x < screenBounds.Right - margin - 1
                     && y > screenBounds.Top + margin && y < screenBounds.Bottom - margin - 1;
@@ -1296,6 +1352,16 @@ namespace TypeBridgeApp
             }
 
             bool atEdge;
+            if (Layout != null)
+            {
+                EntryPoint = new Point(x, y);
+                EntryPortal = Layout.FindLocal(EntryPoint, 0);
+                if (EntryPortal == null) return false;
+                // Crossing a local seam along an Ubuntu border must stay local.
+                if (hasDirection && !EntryPortal.Outward(dx, dy)) return false;
+                edgeArmed = false;
+                return true;
+            }
             switch (switchEdge)
             {
                 case "left":

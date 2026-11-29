@@ -28,12 +28,13 @@ namespace TypeBridgeApp
             if (fileZone == null || fileZone.IsDisposed)
                 fileZone = new FileZoneForm(delegate (string[] paths) { HideFileZone(); UploadFiles(paths); });
 
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
             Point cursor = Cursor.Position;
+            Rectangle area = Screen.FromPoint(cursor).WorkingArea;
             int x;
             int y;
 
-            switch (switchEdge)
+            ScreenPortal portal = screenLayout == null ? null : screenLayout.FindLocal(cursor, 2);
+            switch (portal == null ? switchEdge : portal.Side)
             {
                 case "left":
                     x = area.Left + UiScale.S(28);

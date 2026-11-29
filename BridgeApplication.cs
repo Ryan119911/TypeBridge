@@ -125,6 +125,10 @@ namespace TypeBridgeApp
 
             hotkeyForm.ShowInTaskbar = false;
             hotkeyForm.Visible = false;
+            hotkeyForm.RawMouseMoved += delegate(object sender, BridgeMouseMoveEventArgs e)
+            {
+                mouseHook.ObserveRawMotion(e.Dx, e.Dy);
+            };
             IntPtr unusedHandle = hotkeyForm.Handle;
             GC.KeepAlive(unusedHandle);
             hotkeyForm.KeyboardHotKeyPressed += delegate
@@ -155,6 +159,8 @@ namespace TypeBridgeApp
             mouseHook.SwitchEdge = switchEdge;
             mouseHook.RemoteWidth = remoteWidth;
             mouseHook.RemoteHeight = remoteHeight;
+            RefreshScreenLayout();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
             mouseHook.Install();
             mouseHook.SetRate(mouseHz);
             mouseHook.Enabled = false;
@@ -428,6 +434,8 @@ namespace TypeBridgeApp
                     }
                     if (key == "layout_offset")
                         layoutOffset = value.Trim();
+                    if (key == "ubuntu_position")
+                        remotePosition = value.Trim();
                     if (key == "switch_toast")
                         switchToast = ParseBool(value, switchToast);
                     if (key == "file_port")
@@ -503,7 +511,8 @@ namespace TypeBridgeApp
                     WindowsInstall.LayoutFor(Application.ExecutablePath));
                 WpfSettingsWindow form = new WpfSettingsWindow(
                     ip, port, keyboardHotkey, mouseHotkey, linkMouse, edgeSwitch, switchEdge,
-                    recvDir, remoteDir, firstRun, layoutOffset, reverseEnable, integration);
+                    recvDir, remoteDir, firstRun, layoutOffset, reverseEnable, integration,
+                    remotePosition, remoteWidth, remoteHeight);
                 {
                     if (form.ShowDialog() != true)
                         return;
@@ -517,10 +526,12 @@ namespace TypeBridgeApp
                     edgeSwitch = form.EdgeSwitch;
                     switchEdge = form.SwitchEdge;
                     layoutOffset = form.LayoutOffset;
+                    remotePosition = form.RemotePosition;
                     recvDir = form.RecvDir ?? string.Empty;
                     remoteDir = form.RemoteDir ?? string.Empty;
                     reverseEnable = form.ReverseEnable;
                     mouseHook.SwitchEdge = switchEdge;
+                    RefreshScreenLayout();
 
                     if (!SaveConfiguration())
                         return;
@@ -572,6 +583,7 @@ namespace TypeBridgeApp
                         "edge_switch=" + (edgeSwitch ? "1" : "0"),
                         "switch_edge=" + switchEdge,
                         "layout_offset=" + layoutOffset,
+                        "ubuntu_position=" + remotePosition,
                         "switch_toast=" + (switchToast ? "1" : "0"),
                         "file_port=" + filePort.ToString(),
                         "file_recv_port=" + fileRecvPort.ToString(),
@@ -845,6 +857,13 @@ namespace TypeBridgeApp
             if (!edgeSwitch || mouseMode || remoteDrive || stream == null)
                 return;
 
+            if (mouseHook.EntryPortal != null)
+            {
+                Point target = mouseHook.EntryPortal.ToRemote(mouseHook.EntryPoint, 48);
+                EnterRemote(target.X, target.Y, "屏幕接壤边切换");
+                return;
+            }
+
             Rectangle b = Screen.PrimaryScreen.Bounds;
             Point p = Cursor.Position;
             int rx;
@@ -877,6 +896,15 @@ namespace TypeBridgeApp
 
         private void OnEdgeReturned()
         {
+            if (mouseHook.ReturnPortal != null)
+            {
+                Point target = mouseHook.ReturnPortal.ToLocal(new Point(mouseHook.VirtualX, mouseHook.VirtualY), 40);
+                if (linkMouse) SetKeyboardMode(false, false);
+                SetMouseMode(false, false);
+                mouseHook.Watching = edgeSwitch && stream != null;
+                RemoteInput.SetPosition(target);
+                return;
+            }
             Rectangle b = Screen.PrimaryScreen.Bounds;
             int wx;
             int wy;
@@ -930,6 +958,7 @@ namespace TypeBridgeApp
             if (!disposed)
             {
                 disposed = true;
+                Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
                 connectionTimer.Stop();
                 clipboardTimer.Stop();
                 receiverRunning = false;

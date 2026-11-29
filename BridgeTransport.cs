@@ -30,8 +30,7 @@ namespace TypeBridgeApp
             // 新连接先声明"本机没有在驱动对端"，对端据此决定能不能反向接管
             SendLine("OWN 0");
             // 反向共享用的信息：本机屏幕尺寸 + 本机在 Ubuntu 的哪一侧（决定它从哪条边推过来）
-            SendLine("SW " + Screen.PrimaryScreen.Bounds.Width + " "
-                + Screen.PrimaryScreen.Bounds.Height + " " + UbuntuRelativeSide());
+            SendScreenLayout();
             int generation = senderGeneration;
             readerThread = new System.Threading.Thread(delegate () { ReadLoop(target, generation); });
             readerThread.IsBackground = true;
@@ -120,6 +119,7 @@ namespace TypeBridgeApp
                     remoteHeight = height;
                     mouseHook.RemoteWidth = width;
                     mouseHook.RemoteHeight = height;
+                    RefreshScreenLayout();
                 }
                 return;
             }
@@ -135,6 +135,7 @@ namespace TypeBridgeApp
                     int yNorm = 32768;
                     if (fields.Length > 2)
                         int.TryParse(fields[2], out yNorm);
+                    remoteEntrySide = fields.Length > 3 ? fields[3] : null;
                     BeginRemoteDrive(yNorm);
                 }
                 else if (action == "0")
@@ -530,6 +531,7 @@ namespace TypeBridgeApp
         /// </summary>
         private void ConnectionTick()
         {
+            RefreshScreenLayout();
             if (!receiverRunning && DateTime.UtcNow >= nextFileReceiverAttemptUtc)
                 StartFileReceiver();
             SelfHealInput();

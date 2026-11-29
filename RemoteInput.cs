@@ -98,9 +98,15 @@ namespace TypeBridgeApp
             internal int Tick;
         }
         private static readonly List<CursorWarp> cursorWarps = new List<CursorWarp>();
+        // Native cursor access is replaceable for replay on a non-input test desktop,
+        // where Windows rejects SetCursorPos and GetCursorPos returns no usable position.
+        internal static Func<Point> ReadPosition = delegate { return Cursor.Position; };
+        internal static Action<Point> WritePosition = delegate(Point point) { Cursor.Position = point; };
+        internal static Point Position { get { return ReadPosition(); } }
 
         internal static void SetPosition(Point position)
         {
+            position = ScreenLayout.NearestLocalPoint(ScreenLayout.CurrentScreens(), position);
             // SetCursorPos 产生的移动没有 LLMHF_INJECTED。先记下目标，钩子
             // 才能区分本程序挪指针和用户真的移动本机鼠标。
             lock (gate)
@@ -108,7 +114,7 @@ namespace TypeBridgeApp
                 if (cursorWarps.Count >= 128) cursorWarps.RemoveAt(0);
                 cursorWarps.Add(new CursorWarp { Position = position, Tick = Environment.TickCount });
             }
-            try { Cursor.Position = position; }
+            try { WritePosition(position); }
             catch { }
         }
 
@@ -244,7 +250,7 @@ namespace TypeBridgeApp
         {
             if (dx == 0 && dy == 0)
                 return;
-            Point current = Cursor.Position;
+            Point current = Position;
             int x = current.X + dx;
             int y = current.Y + dy;
             Rectangle screen = SystemInformation.VirtualScreen;

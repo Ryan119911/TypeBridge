@@ -16,6 +16,9 @@ namespace TypeBridgeApp
     internal sealed partial class BridgeApplicationContext
     {
         // ---------- 反向共享：Ubuntu 驱动本机 ----------
+        private string remoteEntrySide;
+        private ScreenPortal remoteReturnPortal;
+        private Point remoteReturnPoint;
 
         /// <summary>
         /// 本机相对 Ubuntu 的方位。switch_edge 记的是「Ubuntu 在本机的哪一侧」，
@@ -38,6 +41,12 @@ namespace TypeBridgeApp
         /// </summary>
         private void BeginRemoteDrive(int yNorm)
         {
+            if (screenLayout != null && !string.IsNullOrEmpty(remoteEntrySide) && remoteEntrySide != "hotkey"
+                && screenLayout.FindRemoteEntry(remoteEntrySide, yNorm) == null)
+            {
+                SendLine("RGW no layout");
+                return;
+            }
             if (!reverseEnable)
             {
                 SendLine("RGW no disabled");
@@ -139,6 +148,15 @@ namespace TypeBridgeApp
                     y = MapRange(yNorm, 65535, b.Height, b.Top);
                     break;
             }
+            ScreenPortal entry = screenLayout == null ? null : screenLayout.FindRemoteEntry(remoteEntrySide, yNorm);
+            if (entry == null && screenLayout != null && screenLayout.Portals.Length > 0)
+                entry = screenLayout.Portals[0];
+            if (entry != null)
+            {
+                int along = (int)((long)yNorm * (entry.Vertical ? entry.Remote.Height : entry.Remote.Width) / 65536);
+                Point local = entry.ToLocal(entry.Vertical ? new Point(0, along) : new Point(along, 0), 3);
+                x = local.X; y = local.Y;
+            }
             RemoteInput.SetPosition(new Point(x, y));
 
             SendLine("RGW ok");
@@ -178,9 +196,17 @@ namespace TypeBridgeApp
             try
             {
                 Rectangle b = Screen.PrimaryScreen.Bounds;
-                Point position = Cursor.Position;
+                Point position = RemoteInput.Position;
                 const int gap = 40;
                 bool atEdge;
+                ScreenPortal portal = screenLayout == null ? null : screenLayout.FindLocal(position, 1);
+                if (screenLayout != null)
+                {
+                    if (portal != null)
+                        RemoteInput.SetPosition(portal.ToLocal(portal.ToRemote(position, 0), gap));
+                }
+                else
+                {
                 switch (switchEdge)
                 {
                     case "left":
@@ -202,6 +228,7 @@ namespace TypeBridgeApp
                 }
                 if (atEdge)
                     Cursor.Position = position;
+                }
             }
             catch { }
             Log.Write("remote drive end: " + reason);
@@ -218,6 +245,18 @@ namespace TypeBridgeApp
         /// </summary>
         private void OnRemoteMouseMove(int dx, int dy)
         {
+            if (screenLayout != null)
+            {
+                remoteReturnPortal = screenLayout.FindLocalMotion(RemoteInput.Position, dx, dy, out remoteReturnPoint);
+                if (edgeSwitch && (DateTime.UtcNow - remoteDriveSince).TotalMilliseconds >= 400
+                    && remoteReturnPortal != null)
+                {
+                    ReturnToUbuntuByEdge();
+                    return;
+                }
+                RemoteInput.MoveBy(dx, dy);
+                return;
+            }
             RemoteInput.MoveBy(dx, dy);
             if (ShouldReturnRemoteMouse(dx, dy, Screen.PrimaryScreen.Bounds, Cursor.Position, DateTime.UtcNow))
                 ReturnToUbuntuByEdge();
@@ -258,6 +297,14 @@ namespace TypeBridgeApp
         {
             if (!remoteDrive)
                 return;
+
+            if (remoteReturnPortal != null)
+            {
+                Point remote = remoteReturnPortal.ToRemote(remoteReturnPoint, 40);
+                SendLine("RP " + remote.X + " " + remote.Y);
+                EndRemoteDrive("屏幕接壤边切回", true);
+                return;
+            }
 
             Rectangle b = Screen.PrimaryScreen.Bounds;
             Point p = Cursor.Position;

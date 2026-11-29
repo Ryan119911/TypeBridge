@@ -234,11 +234,13 @@ namespace TypeBridgeApp
         private Hotkey mouseHotkey = Hotkey.DefaultMouse();
         private bool separateMouseHotkey;
         private bool configured;
+        private bool rawMouseRegistered;
 
         internal bool KeyboardHotKeyAvailable { get; private set; }
         internal bool MouseHotKeyAvailable { get; private set; }
         internal event EventHandler KeyboardHotKeyPressed;
         internal event EventHandler MouseHotKeyPressed;
+        internal event EventHandler<BridgeMouseMoveEventArgs> RawMouseMoved;
 
         internal void Configure(Hotkey keyboard, Hotkey mouse, bool separateMouse)
         {
@@ -253,12 +255,16 @@ namespace TypeBridgeApp
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            rawMouseRegistered = RawMouseInput.Register(Handle);
+            Log.Write(rawMouseRegistered ? "raw mouse edge direction enabled"
+                : "raw mouse edge direction unavailable: " + Marshal.GetLastWin32Error());
             if (configured)
                 RegisterAll();
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
+            if (rawMouseRegistered) { RawMouseInput.Unregister(); rawMouseRegistered = false; }
             UnregisterAll();
             base.OnHandleDestroyed(e);
         }
@@ -295,6 +301,14 @@ namespace TypeBridgeApp
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x00FF)
+            {
+                Point movement;
+                EventHandler<BridgeMouseMoveEventArgs> handler = RawMouseMoved;
+                if (handler != null && RawMouseInput.TryRead(m.LParam, out movement))
+                    handler(this, new BridgeMouseMoveEventArgs(movement.X, movement.Y));
+                // DefWindowProc must run to clean up foreground WM_INPUT packets.
+            }
             if (m.Msg == WmHotKey)
             {
                 int id = m.WParam.ToInt32();

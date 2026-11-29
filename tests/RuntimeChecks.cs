@@ -16,6 +16,7 @@ namespace TypeBridgeApp
     {
         [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
         [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
+        [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
         private static BridgeApplicationContext context;
         private static volatile TcpClient peer;
         private static volatile bool running = true;
@@ -81,6 +82,7 @@ namespace TypeBridgeApp
         {
             if (Environment.GetEnvironmentVariable("TYPEBRIDGE_TEST_DESKTOP") != "1")
                 throw new InvalidOperationException("Launch runtime checks through the private desktop runner");
+            SetProcessDPIAware();
             if (baseline) timeBeginPeriod(1);
             TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -118,6 +120,7 @@ namespace TypeBridgeApp
                 Until(delegate { return Field("stream") != null; }, "runtime connects");
                 if (!baseline)
                 {
+                    ScreenLayoutChecks.Application(context);
                     typeof(BridgeApplicationContext).GetMethod("SetKeyboardMode", BindingFlags.Instance | BindingFlags.NonPublic)
                         .Invoke(context, new object[] { true, false });
                     if (!(bool)Field("keyboardMode")) throw new Exception("keyboard mode activation");

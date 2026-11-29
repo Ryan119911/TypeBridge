@@ -43,6 +43,8 @@ namespace TypeBridgeApp
         private readonly TextBlock errorText = new TextBlock();
         private readonly string initialEdge;
         private readonly string initialOffset;
+        private readonly string initialRemotePosition;
+        private readonly int remoteScreenWidth, remoteScreenHeight;
         private readonly IntegrationState integration;
 
         private bool linkMouse;
@@ -65,6 +67,7 @@ namespace TypeBridgeApp
 
         /// <summary>方块相对本机的偏移（"dx,dy"），用于把摆放位置存进配置。</summary>
         internal string LayoutOffset { get { return arranger.OffsetText; } }
+        internal string RemotePosition { get { return arranger.PositionText; } }
         internal bool LinkMouse { get { return linkMouse; } }
 
         /// <summary>边缘切屏总开关，对应 ini 里的 edge_switch。</summary>
@@ -89,7 +92,7 @@ namespace TypeBridgeApp
             bool linkMouseValue, bool edgeSwitchValue, string switchEdgeValue,
             string recvDirValue, string remoteDirValue,
             bool firstRun, string layoutOffsetValue, bool reverseEnableValue,
-            IntegrationState integrationValue)
+            IntegrationState integrationValue, string remotePositionValue, int remoteWidthValue, int remoteHeightValue)
         {
             Host = host;
             Port = port;
@@ -106,6 +109,9 @@ namespace TypeBridgeApp
             startMenuShortcut = integrationValue != null && integrationValue.StartMenuShortcut;
             initialEdge = NormalizeEdge(switchEdgeValue);
             initialOffset = layoutOffsetValue ?? string.Empty;
+            initialRemotePosition = remotePositionValue;
+            remoteScreenWidth = remoteWidthValue;
+            remoteScreenHeight = remoteHeightValue;
 
             Title = firstRun ? "TypeBridge 首次设置" : "TypeBridge 设置";
             // 普通窗口：标题栏、最小化/最大化/关闭、四边缩放全部交给系统，
@@ -299,15 +305,16 @@ namespace TypeBridgeApp
             UIElement layoutCard = Card("屏幕排列", layoutBody);
             // 有摆放位置就以它为准（SetOffset 会按主方向派生切屏方向）；
             // 只有没有位置时才用 ini 里的 switch_edge，避免先设再被静默覆盖。
-            double offsetX, offsetY;
-            if (TryParseOffset(initialOffset, out offsetX, out offsetY))
-                arranger.SetOffset(offsetX, offsetY);
-            else
-                arranger.Edge = initialEdge;
+            arranger.Configure(initialRemotePosition, remoteScreenWidth, remoteScreenHeight, initialEdge);
             layoutBody.Children.Add(arranger);
-            TextBlock hint = Note("按住 Ubuntu 方块拖到任意位置：上下左右或四个角都行，靠近整齐位置会自动吸附");
+            TextBlock hint = Note("本机屏幕跟随 Windows 显示设置。拖动 Ubuntu 与任一屏幕贴边；绿色边段可切换，本机屏幕之间照常通行。");
             hint.Margin = new Thickness(0, 8, 0, 0);
             layoutBody.Children.Add(hint);
+            Button refreshScreens = SecondaryButton("刷新本机屏幕");
+            refreshScreens.HorizontalAlignment = HorizontalAlignment.Left;
+            refreshScreens.Margin = new Thickness(0, 8, 0, 8);
+            refreshScreens.Click += delegate { arranger.RefreshScreens(); };
+            layoutBody.Children.Add(refreshScreens);
 
             // 边缘切屏总开关：以前只能改 ini 里的 edge_switch，设置页没入口
             edgeSwitchToggle.IsOn = edgeSwitch;
@@ -318,7 +325,7 @@ namespace TypeBridgeApp
             };
             arranger.Opacity = edgeSwitch ? 1.0 : 0.45;
             layoutBody.Children.Add(ToggleRow(edgeSwitchToggle,
-                "启用边缘切屏", "鼠标被推过这一侧就切到 Ubuntu；关掉后只能用快捷键切"));
+                "启用边缘切屏", "只在绿色接壤边段切换；关闭后使用快捷键切换"));
             stack.Children.Add(layoutCard);
 
             StackPanel fileBody = new StackPanel();
@@ -700,323 +707,211 @@ namespace TypeBridgeApp
 
         }
 
-        /// <summary>两块屏幕的摆放区，可拖动吸附。</summary>
-        /// <summary>
-        /// 两块屏幕的摆放区，交互参照 Windows 的显示器排列：
-        /// 按住 Ubuntu 方块随便拖，靠近某一侧会吸附，松手后按最近的一侧决定切屏方向。
-        /// </summary>
-        /// <summary>
-        /// 两块屏幕的摆放区，交互参照 Windows 的显示器排列：
-        /// 按住 Ubuntu 方块拖到任意位置（上、下、左、右和四个角都行），
-        /// 靠近整齐位置时自动吸附，松手后按偏移的主方向决定切屏边。
-        /// </summary>
+        /// <summary>Real local monitors plus one draggable Ubuntu display, in desktop coordinates.</summary>
         private sealed class ScreenArranger : Canvas
         {
-            private const double BoxW = LayoutMath.BoxW;
-            private const double BoxH = LayoutMath.BoxH;
-            private const double Gap = LayoutMath.Gap;
-            private const double CanvasH = 232;
-            private const double Magnet = 18;      // 离整齐位置多近就吸过去
-            private const double Padding = 4;
-
-            private readonly Border windows = MakeBox(true);
-            private readonly Border ubuntu = MakeBox(false);
-            private string edge = "right";
-            private double offsetX = BoxW + Gap;   // Ubuntu 相对 Windows 的偏移
-            private double offsetY;
+            private const double CanvasH = 300, Padding = 28;
+            private System.Drawing.Rectangle[] locals = new System.Drawing.Rectangle[0];
+            private System.Drawing.Size remoteSize = new System.Drawing.Size(1920, 1080);
+            private System.Drawing.Point remotePosition;
+            private string preferredEdge = "right";
+            private readonly Border ubuntu = MakeBox("Ubuntu", true);
+            private readonly List<Border> localBoxes = new List<Border>();
+            private readonly List<Line> portalLines = new List<Line>();
             private bool dragging;
-            private bool dragLogged;
             private Point grab;
-
+            private double scale = 0.1, originX, originY;
             internal event Action Changed;
-
-            private double ViewWidth
-            {
-                get { return ActualWidth > 1 ? ActualWidth : 400; }
-            }
-
             internal string Edge
             {
-                get { return edge; }
+                get { return Model.PrimarySide; }
                 set
                 {
-                    edge = NormalizeEdge(value);
-                    SetOffsetForEdge(edge);
-                    Arrange();
-                    Notify();
+                    preferredEdge = NormalizeEdge(value);
+                    remotePosition = ScreenLayout.Snap(locals, remoteSize,
+                        ScreenLayout.LegacyPosition(System.Windows.Forms.Screen.PrimaryScreen.Bounds, remoteSize, preferredEdge));
+                    ArrangeScreens(true);
                 }
             }
+            internal string OffsetText
+            {
+                get { return Edge == "left" ? "-150,0" : Edge == "top" ? "0,-100" : Edge == "bottom" ? "0,100" : "150,0"; }
+            }
+            internal string PositionText { get { return ScreenLayout.PositionText(remotePosition); } }
+            internal bool IsDragging { get { return dragging; } }
+            internal ScreenLayout Model { get { return new ScreenLayout(locals, new System.Drawing.Rectangle(remotePosition, remoteSize)); } }
+            private double ViewWidth { get { return ActualWidth > 1 ? ActualWidth : 440; } }
 
             internal ScreenArranger()
             {
                 Height = CanvasH;
                 MinWidth = 300;
-                HorizontalAlignment = HorizontalAlignment.Stretch;
-                Background = Brushes.Transparent;
+                Background = new SolidColorBrush(Color.FromRgb(237, 242, 250));
                 ClipToBounds = true;
-
                 Children.Add(ubuntu);
-                Children.Add(windows);
-
-                // 拖动由窗口级事件驱动（见 WpfSettingsWindow），这里只兜底捕获丢失
                 LostMouseCapture += delegate
                 {
-                    if (!dragging)
-                        return;
+                    if (!dragging) return;
                     dragging = false;
                     CommitDrop();
                 };
-
-                SizeChanged += delegate(object s, SizeChangedEventArgs e)
+                SizeChanged += delegate { if (!dragging) ArrangeScreens(true); };
+                Loaded += delegate
                 {
-                    if (e.WidthChanged)
-                        Arrange();
+                    Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
+                    RefreshScreens();
                 };
-
-                Arrange();
+                Unloaded += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged; };
             }
 
-            // Canvas 不按子元素算尺寸，必须自己给宽高，否则会被父容器压成 0。
+            private void DisplayChanged(object sender, EventArgs args)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { if (IsLoaded) RefreshScreens(); }));
+            }
+
+            internal void Configure(string position, int width, int height, string edge)
+            {
+                remoteSize = new System.Drawing.Size(Math.Max(1, width), Math.Max(1, height));
+                preferredEdge = NormalizeEdge(edge);
+                locals = ScreenLayout.CurrentScreens();
+                if (!ScreenLayout.TryPosition(position, out remotePosition))
+                    remotePosition = ScreenLayout.LegacyPosition(System.Windows.Forms.Screen.PrimaryScreen.Bounds, remoteSize, preferredEdge);
+                RefreshScreens();
+            }
+
+            internal void RefreshScreens()
+            {
+                if (dragging) EndDrag();
+                locals = ScreenLayout.CurrentScreens();
+                foreach (Border box in localBoxes) Children.Remove(box);
+                localBoxes.Clear();
+                System.Drawing.Rectangle primary = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                int number = 0;
+                foreach (System.Drawing.Rectangle rectangle in locals)
+                {
+                    number++;
+                    Border box = MakeBox(rectangle == primary ? "本机主屏" : "本机扩展屏 " + number, false);
+                    box.ToolTip = rectangle.Width + " × " + rectangle.Height + "  (" + rectangle.X + ", " + rectangle.Y + ")";
+                    localBoxes.Add(box);
+                    Children.Add(box);
+                }
+                remotePosition = ScreenLayout.Snap(locals, remoteSize, remotePosition);
+                ArrangeScreens(true);
+            }
+
             protected override Size MeasureOverride(Size constraint)
             {
                 base.MeasureOverride(constraint);
-                double width = double.IsInfinity(constraint.Width) ? 400 : constraint.Width;
-                return new Size(Math.Max(width, BoxW * 2 + Gap + 12), CanvasH);
+                return new Size(double.IsInfinity(constraint.Width) ? 440 : constraint.Width, CanvasH);
             }
 
-            /// <summary>当前偏移，形如 "150,-100"。</summary>
-            internal string OffsetText
-            {
-                get
-                {
-                    return offsetX.ToString("0") + "," + offsetY.ToString("0");
-                }
-            }
-
-            /// <summary>直接设定偏移（用于读回上次保存的摆放位置）。</summary>
-            internal void SetOffset(double dx, double dy)
-            {
-                offsetX = dx;
-                offsetY = dy;
-                CommitDrop();
-            }
-
-            internal bool IsDragging
-            {
-                get { return dragging; }
-            }
-
-            private void Notify()
-            {
-                Action handler = Changed;
-                if (handler != null)
-                    handler();
-            }
-
-            private static double Clamp(double value, double min, double max)
-            {
-                if (max < min)
-                    max = min;
-                return value < min ? min : (value > max ? max : value);
-            }
-
-            /// <summary>按切屏方向给出标准偏移（只有四条边）。</summary>
-            private void SetOffsetForEdge(string side)
-            {
-                double stepX = BoxW + Gap;
-                double stepY = BoxH + Gap;
-                offsetX = 0;
-                offsetY = 0;
-                switch (side)
-                {
-                    case "left": offsetX = -stepX; break;
-                    case "right": offsetX = stepX; break;
-                    case "top": offsetY = -stepY; break;
-                    default: offsetY = stepY; break;
-                }
-            }
-
-            /// <summary>Windows 方块的中心（画布坐标）。</summary>
-            private Point WindowsCenter
-            {
-                get
-                {
-                    double width = ViewWidth;
-                    return new Point(width / 2, CanvasH / 2);
-                }
-            }
-
-            /// <summary>按下时调用：点在方块上就开始拖，返回是否接管了这次按下。</summary>
             internal bool BeginDrag(Point point)
             {
-                double left = GetLeft(ubuntu);
-                double top = GetTop(ubuntu);
-                if (double.IsNaN(left) || double.IsNaN(top))
-                    return false;
-                if (point.X < left || point.X > left + BoxW || point.Y < top || point.Y > top + BoxH)
-                    return false;
-
+                double left = GetLeft(ubuntu), top = GetTop(ubuntu);
+                if (point.X < left || point.X > left + ubuntu.Width || point.Y < top || point.Y > top + ubuntu.Height) return false;
                 dragging = true;
-                dragLogged = false;
-                grab = new Point(point.X - left, point.Y - top);
+                grab = new Point((point.X - left) / scale, (point.Y - top) / scale);
                 CaptureMouse();
-                Log.Write("arranger drag start point=" + point.X.ToString("0") + ","
-                    + point.Y.ToString("0") + " box=" + left.ToString("0") + ","
-                    + top.ToString("0") + " width=" + ActualWidth.ToString("0"));
                 return true;
             }
 
-            /// <summary>松手时调用：按主方向定切屏边，位置保持（已吸附）。</summary>
+            internal void DragTo(Point cursor)
+            {
+                if (!dragging) return;
+                int x = (int)Math.Round((cursor.X - originX) / scale - grab.X);
+                int y = (int)Math.Round((cursor.Y - originY) / scale - grab.Y);
+                x = Math.Max(-1000000, Math.Min(1000000, x));
+                y = Math.Max(-1000000, Math.Min(1000000, y));
+                System.Drawing.Point desired = new System.Drawing.Point(x, y);
+                System.Drawing.Point snapped = ScreenLayout.Snap(locals, remoteSize, desired);
+                double dx = (double)snapped.X - x, dy = (double)snapped.Y - y;
+                remotePosition = Math.Sqrt(dx * dx + dy * dy) * scale <= 18 ? snapped : desired;
+                ArrangeScreens(false);
+            }
+
             internal void EndDrag()
             {
-                if (!dragging)
-                    return;
+                if (!dragging) return;
                 dragging = false;
                 ReleaseMouseCapture();
                 CommitDrop();
-                Log.Write("arranger drag end edge=" + edge
-                    + " offset=" + offsetX.ToString("0") + "," + offsetY.ToString("0"));
             }
 
-            /// <summary>把方块拖到光标处（鼠标移动与自动化测试共用同一套逻辑）。</summary>
-            internal void DragTo(Point cursor)
-            {
-                Point center = WindowsCenter;
-                double rawLeft = cursor.X - grab.X;
-                double rawTop = cursor.Y - grab.Y;
-                double wantX = rawLeft - (center.X - BoxW / 2);
-                double wantY = rawTop - (center.Y - BoxH / 2);
-
-                double snapX, snapY;
-                NearestOffset(wantX, wantY, out snapX, out snapY);
-                double dx = wantX - snapX;
-                double dy = wantY - snapY;
-                if (Math.Sqrt(dx * dx + dy * dy) < Magnet)
-                {
-                    wantX = snapX;
-                    wantY = snapY;
-                    grab = new Point(cursor.X - (center.X - BoxW / 2 + wantX),
-                        cursor.Y - (center.Y - BoxH / 2 + wantY));
-                }
-
-                offsetX = wantX;
-                offsetY = wantY;
-                Arrange();
-
-                if (!dragLogged)
-                {
-                    dragLogged = true;
-                    Log.Write("arranger drag move to offset=" + offsetX.ToString("0") + ","
-                        + offsetY.ToString("0"));
-                }
-            }
-
-            /// <summary>松手：按偏移的主方向决定从哪条边切屏，斜角也算（左上/右下等）。</summary>
             private void CommitDrop()
             {
-                // 与运行时共用 LayoutMath，避免设置页显示的方向和实际切屏方向分叉
-                edge = LayoutMath.EdgeFromOffset(offsetX, offsetY);
-
-                Arrange();
-                Notify();
+                remotePosition = ScreenLayout.Snap(locals, remoteSize, remotePosition);
+                ArrangeScreens(true);
+                if (Changed != null) Changed();
             }
 
-            /// <summary>最近的整齐位置（左中右 × 上中下，共 8 个，去掉重叠的中心）。</summary>
-            private void NearestOffset(double x, double y, out double snapX, out double snapY)
+            private void ArrangeScreens(bool fit)
             {
-                double stepX = BoxW + Gap;
-                double stepY = BoxH + Gap;
-                string[] grid = new string[] { "-1", "0", "1" };
-                double best = double.MaxValue;
-                double bx = x;
-                double by = y;
-                foreach (string sx in grid)
+                ScreenLayout model = Model;
+                if (fit)
                 {
-                    foreach (string sy in grid)
-                    {
-                        int ix = int.Parse(sx);
-                        int iy = int.Parse(sy);
-                        if (ix == 0 && iy == 0)
-                            continue;   // 完全重叠的位置没有意义
-                        double cx = ix * stepX;
-                        double cy = iy * stepY;
-                        double dx = x - cx;
-                        double dy = y - cy;
-                        double distance = Math.Sqrt(dx * dx + dy * dy);
-                        if (distance < best)
-                        {
-                            best = distance;
-                            bx = cx;
-                            by = cy;
-                        }
-                    }
+                    System.Drawing.Rectangle union = model.Remote;
+                    foreach (System.Drawing.Rectangle local in locals) union = System.Drawing.Rectangle.Union(union, local);
+                    scale = Math.Min((ViewWidth - Padding * 2) / Math.Max(1, union.Width),
+                        (CanvasH - Padding * 2) / Math.Max(1, union.Height));
+                    scale = Math.Max(0.00001, scale);
+                    originX = (ViewWidth - union.Width * scale) / 2 - union.Left * scale;
+                    originY = (CanvasH - union.Height * scale) / 2 - union.Top * scale;
                 }
-                snapX = bx;
-                snapY = by;
-            }
-
-            private void Arrange()
-            {
-                double width = ViewWidth;
-                Point center = WindowsCenter;
-
-                // Windows 固定在画布中心，Ubuntu 按偏移摆放（斜角也能放）
-                double winLeft = center.X - BoxW / 2;
-                double winTop = center.Y - BoxH / 2;
-                double ubuLeft = winLeft + offsetX;
-                double ubuTop = winTop + offsetY;
-
-                // 夹在画布内，窗口变窄时也不会跑到看不见的地方
-                double minLeft = Math.Min(winLeft, ubuLeft);
-                double maxRight = Math.Max(winLeft, ubuLeft) + BoxW;
-                double minTop = Math.Min(winTop, ubuTop);
-                double maxBottom = Math.Max(winTop, ubuTop) + BoxH;
-                double shiftX = minLeft < Padding ? Padding - minLeft
-                    : (maxRight > width - Padding ? width - Padding - maxRight : 0);
-                double shiftY = minTop < Padding ? Padding - minTop
-                    : (maxBottom > CanvasH - Padding ? CanvasH - Padding - maxBottom : 0);
-
-                SetLeft(windows, winLeft + shiftX);
-                SetTop(windows, winTop + shiftY);
-                SetLeft(ubuntu, ubuLeft + shiftX);
-                SetTop(ubuntu, ubuTop + shiftY);
-            }
-
-            private static Border MakeBox(bool isWindows)
-            {
-                Brush background = isWindows
-                    ? new LinearGradientBrush(Color.FromRgb(64, 132, 232), Color.FromRgb(30, 74, 156), 90)
-                    : new LinearGradientBrush(Color.FromRgb(233, 84, 32), Color.FromRgb(184, 62, 22), 90);
-
-                StackPanel content = new StackPanel
+                for (int i = 0; i < localBoxes.Count; i++) Place(localBoxes[i], locals[i]);
+                Place(ubuntu, model.Remote);
+                ubuntu.ToolTip = remoteSize.Width + " × " + remoteSize.Height + " · 拖动调整";
+                foreach (Line line in portalLines) Children.Remove(line);
+                portalLines.Clear();
+                foreach (ScreenPortal portal in model.Portals)
                 {
+                    double fixedCoordinate = portal.Side == "left" ? portal.Local.Left
+                        : portal.Side == "right" ? portal.Local.Right
+                        : portal.Side == "top" ? portal.Local.Top : portal.Local.Bottom;
+                    Line line = new Line
+                    {
+                        Stroke = new SolidColorBrush(Color.FromRgb(20, 170, 112)),
+                        StrokeThickness = 4, IsHitTestVisible = false
+                    };
+                    if (portal.Vertical)
+                    {
+                        line.X1 = line.X2 = originX + fixedCoordinate * scale;
+                        line.Y1 = originY + portal.Start * scale; line.Y2 = originY + portal.End * scale;
+                    }
+                    else
+                    {
+                        line.Y1 = line.Y2 = originY + fixedCoordinate * scale;
+                        line.X1 = originX + portal.Start * scale; line.X2 = originX + portal.End * scale;
+                    }
+                    SetZIndex(line, 10);
+                    portalLines.Add(line); Children.Add(line);
+                }
+            }
+
+            private void Place(Border box, System.Drawing.Rectangle rectangle)
+            {
+                box.Width = Math.Max(1, rectangle.Width * scale);
+                box.Height = Math.Max(1, rectangle.Height * scale);
+                SetLeft(box, originX + rectangle.Left * scale);
+                SetTop(box, originY + rectangle.Top * scale);
+            }
+
+            private static Border MakeBox(string title, bool remote)
+            {
+                TextBlock text = new TextBlock
+                {
+                    Text = title, FontSize = 13, Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Center
+                    TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(6)
                 };
-                content.Children.Add(new TextBlock
-                {
-                    Text = isWindows ? "▦" : "▤",
-                    FontSize = 30,
-                    Foreground = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-                content.Children.Add(new TextBlock
-                {
-                    Text = isWindows ? "Windows" : "Ubuntu",
-                    FontSize = 12,
-                    Margin = new Thickness(0, 4, 0, 0),
-                    Foreground = Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-
                 return new Border
                 {
-                    Width = BoxW,
-                    Height = BoxH,
-                    CornerRadius = new CornerRadius(10),
-                    Background = background,
-                    Child = content,
-                    Cursor = isWindows ? Cursors.Arrow : Cursors.SizeAll
+                    Background = new LinearGradientBrush(remote ? Color.FromRgb(232, 99, 51) : Color.FromRgb(70, 134, 224),
+                        remote ? Color.FromRgb(176, 60, 30) : Color.FromRgb(37, 80, 150), 90),
+                    BorderBrush = Brushes.White, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5), Child = text,
+                    Cursor = remote ? Cursors.SizeAll : Cursors.Arrow
                 };
             }
         }

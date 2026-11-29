@@ -88,6 +88,63 @@ namespace TypeBridgeApp
             if (failures != 0) throw new Exception(failures + " edge regressions");
         }
 
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        internal static void LocalMonitorCrossing()
+        {
+            if (Environment.GetEnvironmentVariable("TYPEBRIDGE_TEST_DESKTOP") != "1")
+                throw new InvalidOperationException("Use Run-DesktopChecks.ps1 with --multimonitor-live");
+            SetProcessDPIAware();
+            Rectangle[] locals = ScreenLayout.CurrentScreens();
+            if (locals.Length < 2) throw new InvalidOperationException("This live check requires at least two local displays");
+            Rectangle primary = Screen.PrimaryScreen.Bounds;
+            Size remoteSize = new Size(1920, 1080);
+            Point remotePosition = ScreenLayout.Snap(locals, remoteSize,
+                ScreenLayout.LegacyPosition(primary, remoteSize, "right"));
+            ScreenLayout layout = new ScreenLayout(locals, new Rectangle(remotePosition, remoteSize));
+            int checkedSeams = 0;
+            foreach (Rectangle from in locals) foreach (Rectangle to in locals)
+            {
+                if (from == to) continue;
+                ScreenLayout localPair = new ScreenLayout(new Rectangle[] { from }, to);
+                if (localPair.Portals.Length == 0) continue;
+                ScreenPortal seam = localPair.Portals[0];
+                using (GlobalMouseHook hook = new GlobalMouseHook())
+                {
+                    try
+                    {
+                        hook.Layout = layout;
+                        Set(hook, "hook", (IntPtr)1); Set(hook, "connected", true);
+                        hook.Watching = true;
+                        int entries = 0;
+                        hook.EdgeEntered += delegate { entries++; };
+                        Point edge = seam.Vertical ? new Point(seam.Side == "right" ? from.Right - 1 : from.Left, (seam.Start + seam.End) / 2)
+                            : new Point((seam.Start + seam.End) / 2, seam.Side == "bottom" ? from.Bottom - 1 : from.Top);
+                        Point before = seam.ToLocal(seam.ToRemote(edge, 0), 20);
+                        Point relativeAfter = seam.ToRemote(edge, 20);
+                        Point after = new Point(to.Left + relativeAfter.X, to.Top + relativeAfter.Y);
+                        foreach (Point p in new Point[] { before, edge, after })
+                            Move(hook, p.X - (int)Get(hook, "anchorX"), p.Y - (int)Get(hook, "anchorY"));
+                        Check(entries == 0, "Crossing a local display seam entered Ubuntu: " + from + " -> " + to);
+                        ScreenPortal portal = layout.Portals[0];
+                        Point portalEdge = portal.Vertical ? new Point(portal.Side == "right" ? portal.Local.Right - 1 : portal.Local.Left,
+                            (portal.Start + portal.End) / 2) : new Point((portal.Start + portal.End) / 2,
+                            portal.Side == "bottom" ? portal.Local.Bottom - 1 : portal.Local.Top);
+                        Point inside = portal.ToLocal(portal.ToRemote(portalEdge, 0), 20);
+                        Move(hook, inside.X - (int)Get(hook, "anchorX"), inside.Y - (int)Get(hook, "anchorY"));
+                        Move(hook, portalEdge.X - (int)Get(hook, "anchorX"), portalEdge.Y - (int)Get(hook, "anchorY"));
+                        Check(entries == 1, "Actual Ubuntu shared edge must enter once");
+                        checkedSeams++;
+                    }
+                    finally { Set(hook, "hook", IntPtr.Zero); }
+                }
+            }
+            Check(checkedSeams > 0, "No adjacent local monitor seam is available");
+            foreach (Rectangle rectangle in locals) Console.WriteLine("Live monitor: " + rectangle);
+            Console.WriteLine("PASS live local seams in " + checkedSeams + " directions and Ubuntu entry");
+        }
+
         internal static void ReverseChecks()
         {
             int failures = 0;

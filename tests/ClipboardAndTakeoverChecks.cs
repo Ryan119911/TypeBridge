@@ -45,6 +45,7 @@ namespace TypeBridgeApp
                 Rectangle bounds = SystemInformation.VirtualScreen;
                 Point target = new Point(Math.Max(bounds.Left, Math.Min(bounds.Right - 1, start.X + 23)),
                     Math.Max(bounds.Top, Math.Min(bounds.Bottom - 1, start.Y + 17)));
+                target = ScreenLayout.NearestLocalPoint(ScreenLayout.CurrentScreens(), target);
                 RemoteInput.MoveBy(23, 17);
                 // Replay the WM_MOUSEMOVE from SetCursorPos (Flags=0). No OS hook,
                 // clicks or input capture: use the real movement and detector paths.

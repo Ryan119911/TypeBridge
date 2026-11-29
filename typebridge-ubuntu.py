@@ -33,6 +33,7 @@ TypeBridge Ubuntu 端守护进程（单线程 GLib 事件循环版）
     RGW 0            本机收回，让 Ubuntu 放开抓取
     RP <x> <y>       把本机指针放到绝对坐标（交还时的落点）
     SW <w> <h> <side>  Windows 的屏幕尺寸和相对方位（left/right/top/bottom）
+    SE <json>         可选共享边段列表 [{side,start,end}]，沿边位置为 [0,65536)
     OWN 0|1          Windows 是否正在把键鼠送到本机（1 时禁止反向接管）
 
 注入策略:
@@ -760,6 +761,8 @@ _RWIN = {
     "sock": None,          # 事件发往哪条连接
     "deadline": 0.0,       # 等 ok 的截止时间
     "side": "",            # Windows 在本机的哪一侧
+    "portals": None,        # None: legacy SW; []: no shared edges
+    "entry_side": "",
     "win_w": 0,
     "win_h": 0,
     "sw": 0,               # 本机屏幕
@@ -1103,7 +1106,7 @@ def _warp_inside():
         return
     gap = 40
     x, y = _RWIN["last_x"], _RWIN["last_y"]
-    side = _RWIN["side"]
+    side = _RWIN.get("entry_side") or _RWIN["side"]
     if side == "left":
         x = gap
     elif side == "right":
@@ -1115,7 +1118,7 @@ def _warp_inside():
     _warp(max(0, min(w - 1, x)), max(0, min(h - 1, y)))
 
 
-def _enter(reason, y_norm=None):
+def _enter(reason, y_norm=None, entry_side=None):
     if _RWIN["active"]:
         return
     # 对端正驱动这台机器时，它的注入也会产生按键/位移。只有注入停下来一小会儿，
@@ -1174,8 +1177,10 @@ def _enter(reason, y_norm=None):
                  sock=sock, sw=w, sh=h, down=set(), buttons=set(),
                  dx=0, dy=0, last_x=x, last_y=y, warp_target=None, entry=(x, y))
     _EDGE["since"] = 0.0
+    _RWIN["entry_side"] = entry_side or _RWIN["side"]
     if y_norm is None:
-        y_norm = int(round(65535.0 * y / max(1, h - 1)))
+        horizontal = _RWIN["entry_side"] in ("top", "bottom")
+        y_norm = min(65535, int(65536 * (x if horizontal else y) / max(1, w if horizontal else h)))
     # 进入时无条件把指针挪回屏幕中间：
     # 从边缘进入时指针贴在 x=0 上，再往那边推会被屏幕边界夹住、位移全丢，
     # 表现就是「切过去了但光标不动」，然后人手往回一拨又触发了边缘切回。
@@ -1190,7 +1195,8 @@ def _enter(reason, y_norm=None):
             _RWIN["down"].add(name)
             _send_event("RK " + name + " down")
 
-    _send_event("RGW 1 %d" % y_norm)
+    suffix = " " + (entry_side or "hotkey") if _RWIN.get("portals") is not None else ""
+    _send_event("RGW 1 %d%s" % (y_norm, suffix))
     log("reverse share: 接管本机键鼠（%s）" % reason)
     refresh_tray()
 
@@ -1442,6 +1448,22 @@ def _register_hotkey():
 
 # ---- 周期检查：等 ok 超时、心跳静默、边缘进入、热键补注册 ----
 
+def _edge_portal(x, y, w, h):
+    """Match an actual shared segment; local monitor gaps are not gateways."""
+    portals = _RWIN.get("portals")
+    if portals is None:
+        portals = [{"side": _RWIN["side"], "start": 0, "end": 65536}]
+    for portal in portals:
+        side = portal["side"]
+        vertical = side in ("left", "right")
+        along = min(65535, max(0, int(65536 * (y if vertical else x) / max(1, h if vertical else w))))
+        at_edge = ((side == "left" and x <= 2) or (side == "right" and x >= w - 3)
+                   or (side == "top" and y <= 2) or (side == "bottom" and y >= h - 3))
+        if at_edge and portal["start"] <= along < portal["end"]:
+            return side, along
+    return None, None
+
+
 def _rwin_tick():
     if not CONF.get("reverse_share", True):
         return True
@@ -1488,12 +1510,11 @@ def _rwin_tick():
     if not w or not h:
         w, h = _screen_size()
         _RWIN["sw"], _RWIN["sh"] = w, h
-    side = _RWIN["side"]
     moved = px >= 0 and abs(x - px) + abs(y - py) >= 3
 
     # 允许 2px 误差：某些主题/缩放下落点停在 1 而不是 0，卡死在那里就永远进不去
-    at_edge = ((side == "left" and x <= 2) or (side == "right" and x >= w - 3)
-               or (side == "top" and y <= 2) or (side == "bottom" and y >= h - 3))
+    side, y_norm = _edge_portal(x, y, w, h)
+    at_edge = side is not None
 
     # 对端正驱动本机：不能按位置判——它注入的指针经常就停在共享边上，
     # 一停就会把控制权抢回来，表现成「刚切到 Ubuntu，碰到左边就弹回去」。
@@ -1505,7 +1526,7 @@ def _rwin_tick():
             _LOCAL_MOVE["t"] = now
         if idle > 0.30 and at_edge and now - _LOCAL_MOVE["t"] < 0.30:
             _LOCAL_MOVE["t"] = 0.0
-            _enter("本机推边缘")
+            _enter("本机推边缘", y_norm, side)
         _EDGE["since"] = 0.0
         return True
 
@@ -1541,7 +1562,7 @@ def _rwin_tick():
         _EDGE["armed"] = True
     if arrived or now - _EDGE["since"] >= 0.12:
         _EDGE["armed"] = False
-        _enter("边缘进入" if arrived else "边缘停留")
+        _enter("边缘进入" if arrived else "边缘停留", y_norm, side)
     return True
 
 
@@ -2144,9 +2165,28 @@ def handle_line(line, sock):
             side = parts[3].strip().lower()
             if side in ("left", "right", "top", "bottom"):
                 _RWIN["side"] = side
+                _RWIN["portals"] = None
                 confirm_file_peer(sock)
             log("reverse share: Windows 在%s侧 %dx%d"
                 % (side, _RWIN["win_w"], _RWIN["win_h"]))
+        return True
+    if line.startswith("SE "):
+        try:
+            portals = json.loads(line[3:])
+            if not isinstance(portals, list) or len(portals) > 128:
+                return True
+            for portal in portals:
+                if (not isinstance(portal, dict) or portal.get("side") not in ("left", "right", "top", "bottom")
+                        or type(portal.get("start")) is not int or type(portal.get("end")) is not int
+                        or not 0 <= portal["start"] < portal["end"] <= 65536):
+                    return True
+            # Only the confirmed control peer may replace screen geometry.
+            state = CONNS.get(sock.fileno())
+            if state is not None and state.get("windows_peer") and LAST_PEER.get("sock") is sock:
+                _RWIN["portals"] = portals
+                _EDGE.update(since=0.0, armed=True)
+        except (ValueError, TypeError, AttributeError):
+            pass
         return True
     if line.startswith("RGW"):
         arg = line[3:].strip()

@@ -24,6 +24,24 @@ namespace TypeBridgeApp
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--slow-edge")
+            {
+                try { ScreenLayoutChecks.SlowEntry(); }
+                catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; }
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--layout-runtime")
+            {
+                try { ScreenLayoutChecks.Runtime(); }
+                catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; }
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--multimonitor-live")
+            {
+                try { EdgeSwitchChecks.LocalMonitorCrossing(); }
+                catch (Exception error) { Console.WriteLine(error.Message); Environment.ExitCode = 1; }
+                return;
+            }
             if (args.Length > 0 && args[0] == "--clipboard-sync")
             {
                 try { ClipboardAndTakeoverChecks.Run(); }
@@ -49,6 +67,8 @@ namespace TypeBridgeApp
                 return;
             }
             List<string> lines = new List<string>();
+            try { ScreenLayoutChecks.Geometry(); }
+            catch (Exception error) { Console.WriteLine(error.Message); Environment.ExitCode = 1; return; }
             try { ClipboardAndTakeoverChecks.ClipboardRetries(); }
             catch (Exception error) { Console.WriteLine(error.Message); Environment.ExitCode = 1; return; }
             try { EdgeSwitchChecks.ReverseChecks(); }
