@@ -110,6 +110,10 @@ namespace TypeBridgeApp
                 Console.WriteLine("Creating application context");
                 context = new BridgeApplicationContext();
                 Console.WriteLine("Application context ready");
+                // This check exercises connections and input dispatch. Clipboard
+                // polling on a non-input desktop can block longer than its timer
+                // interval and keep DoEvents from returning; it has separate checks.
+                ((System.Windows.Forms.Timer)Field("clipboardTimer")).Stop();
                 if (!baseline)
                 {
                     if ((bool)Field("receiverRunning")) throw new Exception("occupied file port should fail initially");

@@ -701,6 +701,10 @@ namespace TypeBridgeApp
         private IntPtr hook = IntPtr.Zero;
         private int anchorX;
         private int anchorY;
+        // Replace only the native placement in queue-ordering replays.
+        internal Func<int, int, bool> PlaceCapturedCursor = SetCursorPos;
+        private bool discardPreCaptureMotion;
+        private int captureStartedTick;
         private int pendingDx;
         private int pendingDy;
         private int restoreX;
@@ -1023,13 +1027,22 @@ namespace TypeBridgeApp
             // 先藏再挪：反过来的话，光标会先"跳"到屏幕中心并露一帧，然后才变透明，
             // 看起来就是闪一下
             HideSystemCursor();
-            SetCursorPos(anchorX, anchorY);
+            // Low-level hook notifications produced before the warp can still be
+            // queued at the source edge. They are not deltas from the new anchor.
+            // Arm before the native call as it can reenter the hook; use the end
+            // tick as well so same-tick source samples cannot cause a large jump.
+            captureStartedTick = Environment.TickCount;
+            discardPreCaptureMotion = true;
+            bool placed = PlaceCapturedCursor(anchorX, anchorY);
+            captureStartedTick = Environment.TickCount;
+            if (!placed) discardPreCaptureMotion = false;
             pinned = true;
         }
 
         /// <summary>退出接管后把光标放回接管前的位置。</summary>
         internal void RestoreCursor()
         {
+            discardPreCaptureMotion = false;
             if (!pinned)
                 return;
             pinned = false;
@@ -1144,6 +1157,14 @@ namespace TypeBridgeApp
                 {
                     case WmMouseMove:
                     {
+                        if (discardPreCaptureMotion)
+                        {
+                            if (unchecked((int)data.Time - captureStartedTick) <= 0)
+                                return (IntPtr)1;
+                            // No warp acknowledgement is required: SetCursorPos
+                            // to an unchanged point need not emit a notification.
+                            discardPreCaptureMotion = false;
+                        }
                         int dx = data.X - anchorX;
                         int dy = data.Y - anchorY;
                         if (dx != 0 || dy != 0)
@@ -1189,7 +1210,7 @@ namespace TypeBridgeApp
                             pendingDx = Clamp(pendingDx + dx);
                             pendingDy = Clamp(pendingDy + dy);
                             // 只在真的动了才钉回锚点，避免 SetCursorPos 自身触发事件形成回环
-                            SetCursorPos(anchorX, anchorY);
+                            PlaceCapturedCursor(anchorX, anchorY);
                         }
                         return (IntPtr)1;
                     }

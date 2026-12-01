@@ -56,6 +56,7 @@ TypeBridge 让 Windows 上的输入直接进入 Ubuntu 当前窗口：键盘、�
 - **多屏排列**：设置页按真实位置和大小比例显示所有本机屏幕，本机屏幕跟随 Windows 显示设置；拖动 Ubuntu 与任意屏幕贴边，松手自动吸附，绿色边段表示可以切换的通路。
 - **按接壤位置切换**：只在 Ubuntu 与本机屏幕真正相接的边段切换，本机各屏幕之间正常通行。例如主屏在左、无线屏在右下、Ubuntu 在右上时，主屏右上进入 Ubuntu、右下进入无线屏，无线屏上边也能进入 Ubuntu。
 - **连接变化自动刷新**：连接、断开或重新排列本机显示器后自动更新边段；已保存的位置若不再与本机屏幕相接，可在设置里重新摆放 Ubuntu。双端更新后，Ubuntu 的反向切换也使用相同的共享边段。
+- **切屏落点稳定**：过滤切换前排队的旧鼠标坐标，避免刚进入 Ubuntu 就跳到屏幕中间；切换后的真实移动正常转发。
 - **可关闭**：不想用就关掉，只保留快捷键切换。
 
 Ubuntu 的位置保存在 `typebridge.ini` 的 `ubuntu_position=x,y`（Windows 桌面物理像素，允许负坐标）。旧 `switch_edge` / `layout_offset` 会在没有新位置时转换为相邻位置。修改排列不改变 Windows 显示设置。多边段的反向切换需要两端均使用支持 `SE` 的版本；旧 Ubuntu 端继续使用 `SW` 的单方向兼容模式。
@@ -251,9 +252,9 @@ Windows 设置页里的「双向共享」开关（ini 里的 `reverse_enable`）
 
 ### 摆放屏幕
 
-打开设置 →「屏幕排列」，按住 Ubuntu 方块拖到本机的任意位置：上、下、左、右或四个斜角都能放，靠近整齐位置会自动吸附，松手生效。斜角摆放时，切屏方向按偏移更大的那个方向算（例如放在右上，从右边缘进入）。
+打开设置 →「屏幕排列」，本机所有显示器的位置和大小跟随 Windows 显示设置；按住 Ubuntu 方块拖到任意本机屏幕旁边，松手自动吸附。绿色边段表示可以切换的通路。
 
-摆好之后，鼠标推出对应的那条边就进入 Ubuntu，从那侧推回来就回到 Windows。
+摆好之后，鼠标推出绿色共享边段就进入 Ubuntu，从对应边段推回来就回到 Windows。本机屏幕之间正常通行；只有角点相碰或两屏之间有空隙时不会切换。Ubuntu 在右上、无线屏在右下时，可分别通过主屏右上边段和无线屏上边进入 Ubuntu。
 
 同一个卡片下面有「启用边缘切屏」开关，关掉后边缘不再触发切换（方块会变灰），只能用快捷键切；对应 ini 里的 `edge_switch`。注意这个开关是总开关，位置本身仍由拖动决定。
 
@@ -275,8 +276,9 @@ Windows 端配置在 EXE 同目录的 `typebridge.ini`，设置窗口保存时�
 | `mouse_hotkey` | `Ctrl+Alt+M` | 分开模式下单独切鼠标 |
 | `mouse_with_keyboard` | `1` | `1` 联动切换；`0` 键盘鼠标分开 |
 | `edge_switch` | `1` | `1` 启用屏幕边缘切换；`0` 关闭 |
-| `switch_edge` | `right` | 切屏方向：`left` / `right` / `top` / `bottom`（设置里拖动即可改） |
-| `layout_offset` | 空 | 方块相对本机的摆放偏移（如 `150,-100`），由设置页拖动生成，一般不用手改 |
+| `ubuntu_position` | 空 | Ubuntu 左上角在 Windows 桌面物理坐标中的位置（如 `2560,-100`），支持负坐标，由设置页拖动保存 |
+| `switch_edge` | `right` | 兼容旧版的切屏方向：`left` / `right` / `top` / `bottom`；没有新位置配置时用于迁移 |
+| `layout_offset` | 空 | 兼容旧版的排列偏移；没有 `ubuntu_position` 时转换为相邻位置 |
 | `switch_toast` | `0` | `1` 切换时在右下角弹提示 |
 | `file_port` | `4322` | Windows → Ubuntu 的文件端口 |
 | `file_recv_port` | `4323` | Ubuntu → Windows 的文件端口 |
@@ -308,7 +310,7 @@ Windows 端使用全局键盘/鼠标钩子：只在 Ubuntu 模式下拦截并转
 - 不提供候选词界面，中文完全依赖 Ubuntu 输入法。
 - 独占全屏的游戏、走原始输入（Raw Input）的程序可能收不到转发。
 - 键盘厂商自定义的额外按键可能没有对应的 X11 键名。
-- 边缘切换只有四条边，不支持斜角摆放。
+- 边缘切换需要两屏有实际接壤的水平或垂直边段；仅角点相碰或留有空隙不能切换。
 - 反向共享用 `SendInput` 注入：Windows 上以管理员权限运行的窗口（UAC 提权）收不到这些按键和点击。
 - 反向共享时中文要用 **Windows 自己的输入法**——Ubuntu 的候选窗口在另一块屏幕上，看不见。
 - 连接是单条 TCP，反向共享要求 Ubuntu 端是 3.7 或更高版本；旧版 Ubuntu 端收到接管请求不会回应，Windows 会拒绝。
@@ -323,6 +325,7 @@ Windows 端使用全局键盘/鼠标钩子：只在 Ubuntu 模式下拦截并转
 
 Windows 回归测试运行 `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Test`。
 鼠标回调回归测试运行 `powershell -NoProfile -ExecutionPolicy Bypass -File tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --clipboard-sync`，在独立的 Windows 桌面中验证程序移动不会误收回控制、真实移动和点击仍可收回。
+多屏与切屏落点回归运行同一桌面测试脚本并传入 `-Argument --layout-runtime`，覆盖共享边段、慢速推边和 48 组排队旧坐标/切屏后真实移动场景；可用 `--handoff-runtime` 单独检查落点。
 Ubuntu 回归测试运行 `python3 tests/run_linux.py`，需要 `xvfb`、`x11-utils` 以及正常运行所需的 GTK 和 xdotool。测试在独立的 X11 显示 `:97` 中运行。
 
 Windows 的连接、剪贴板、文件、反向控制和输入钩子分别放在 `BridgeTransport.cs`、`BridgeClipboard.cs`、`BridgeFiles.cs`、`BridgeReverse.cs` 和 `InputHooks.cs`。`ControlProtocol.cs` 管理分帧与有界发送队列。Ubuntu 的文件传输和协议缓冲位于 `typebridge_files.py` 与 `typebridge_protocol.py`。这些模块使用系统运行时和标准库。

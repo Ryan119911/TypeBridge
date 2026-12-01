@@ -24,6 +24,12 @@ namespace TypeBridgeApp
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--handoff-runtime")
+            {
+                try { CursorHandoffChecks.Run(); }
+                catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; }
+                return;
+            }
             if (args.Length > 0 && args[0] == "--slow-edge")
             {
                 try { ScreenLayoutChecks.SlowEntry(); }

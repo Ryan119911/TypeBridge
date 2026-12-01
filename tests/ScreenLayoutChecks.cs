@@ -166,6 +166,7 @@ namespace TypeBridgeApp
             Geometry();
             SlowEntry();
             RawEntryGuards();
+            CursorHandoffChecks.Run();
             using (GlobalMouseHook hook = new GlobalMouseHook())
             {
                 try
