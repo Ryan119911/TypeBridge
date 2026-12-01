@@ -124,6 +124,28 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 **要求**：Ubuntu 22.04 及以上、**X11 会话**（Wayland 下不可用），已启用输入法（fcitx 或 ibus）。
 
+#### Ubuntu / GNOME 托盘图标不显示
+
+如果日志出现 `AyatanaAppIndicator3 不可用`、`AppIndicator3 不可用`，原因是 `Namespace … not available`，随后显示 `回退到 Gtk.StatusIcon`，说明缺少可选的托盘库，程序已尝试兼容回退。服务仍为 `active (running)` 且能正常连接时，这些缺库提示不表示键鼠转发或安装失败；回退路径可能伴随 GTK 弃用警告。能否看到图标还取决于桌面是否提供托盘支持。
+
+DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.8.4_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
+
+```bash
+sudo apt install gir1.2-ayatanaappindicator3-0.1
+systemctl --user restart typebridge
+```
+
+GNOME 桌面还需要安装并启用 AppIndicator 扩展；已有并启用该扩展时可以跳过：
+
+```bash
+sudo apt install gnome-shell-extension-appindicator
+gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
+```
+
+在当前桌面用户的终端执行扩展启用命令，不要加 `sudo`。若新装后提示找不到扩展或图标仍未出现，先注销并重新登录 X11 会话，再在“扩展”应用中确认 **Ubuntu AppIndicators / AppIndicator and KStatusNotifierItem Support** 已启用。其他桌面环境按其托盘机制配置，无需安装 GNOME 扩展。
+
+没有托盘图标时，仍可从应用菜单打开 **TypeBridge**，或运行 `typebridge-ui` 进入设置、查看服务状态和导出诊断日志。重启 TypeBridge 服务会短暂中断当前跨电脑控制。
+
 <details>
 <summary>手动安装</summary>
 
