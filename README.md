@@ -11,7 +11,7 @@ TypeBridge 让 Windows 上的输入直接进入 Ubuntu 当前窗口：键盘、�
 [![Build TypeBridge](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml/badge.svg)](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/Ryan119911/TypeBridge)](https://github.com/Ryan119911/TypeBridge/releases)
 
-**推荐下载 [3.8.4 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.8.4)**：新增双端日志导出、多 IP 延迟测试和实际通道显示，排查其他电脑上的连接、切换和传输问题更方便。建议 Windows 与 Ubuntu 两端一起升级；[查看完整更新说明](docs/releases/v3.8.4.md)。
+**推荐下载 [3.8.5 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.8.5)**：包含双端日志导出、多 IP 延迟测试和实际通道显示，本次补充 Ubuntu / GNOME 托盘依赖与安装说明。Windows 推荐安装版；已使用 3.8.4 且运行正常的用户可按需升级；[查看完整更新说明](docs/releases/v3.8.5.md)。
 
 ## 适合谁用
 
@@ -104,10 +104,10 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 ### 下载
 
-- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/TypeBridgeSetup.exe)（自动注册开始菜单）
-- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/TypeBridge.exe)（单文件直接运行）
-- **Ubuntu 推荐 DEB**：[typebridge_3.8.4_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/typebridge_3.8.4_all.deb)
-- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/SHA256SUMS.txt)
+- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.5/TypeBridgeSetup.exe)（自动注册开始菜单）
+- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.5/TypeBridge.exe)（单文件直接运行）
+- **Ubuntu 推荐 DEB**：[typebridge_3.8.5_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.5/typebridge_3.8.5_all.deb)
+- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.5/SHA256SUMS.txt)
 - 最新版本：<https://github.com/Ryan119911/TypeBridge/releases/latest>
 
 每台 Windows 都只连接**你自己填写的 Ubuntu**，项目没有中央服务器。
@@ -128,7 +128,7 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 如果日志出现 `AyatanaAppIndicator3 不可用`、`AppIndicator3 不可用`，原因是 `Namespace … not available`，随后显示 `回退到 Gtk.StatusIcon`，说明缺少可选的托盘库，程序已尝试兼容回退。服务仍为 `active (running)` 且能正常连接时，这些缺库提示不表示键鼠转发或安装失败；回退路径可能伴随 GTK 弃用警告。能否看到图标还取决于桌面是否提供托盘支持。
 
-DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.8.4_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
+DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.8.5_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
 
 ```bash
 sudo apt install gir1.2-ayatanaappindicator3-0.1
