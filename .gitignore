@@ -21,3 +21,4 @@ __pycache__/
 TypeBridge.exe.new
 test-output/
 test-linux-*.log
+test-diagnostics-logs/

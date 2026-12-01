@@ -41,6 +41,13 @@ namespace TypeBridgeApp
         private readonly Switch startMenuSwitch = new Switch();
         private readonly ScreenArranger arranger = new ScreenArranger();
         private readonly TextBlock errorText = new TextBlock();
+        private readonly TextBlock probeText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 12, 0, 0) };
+        private readonly TextBlock routeText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private readonly System.Windows.Threading.DispatcherTimer routeTimer = new System.Windows.Threading.DispatcherTimer();
+        internal Func<string> ConnectionStatus;
+        internal Func<string> DiagnosticSnapshot;
+        private int probeGeneration;
+        private bool windowClosed;
         private readonly string initialEdge;
         private readonly string initialOffset;
         private readonly string initialRemotePosition;
@@ -143,6 +150,10 @@ namespace TypeBridgeApp
             mouseCapture.SetValue(mouseHotkey);
 
             Content = BuildContent();
+            routeTimer.Interval = TimeSpan.FromSeconds(1);
+            routeTimer.Tick += delegate { RefreshConnectionStatus(); };
+            Loaded += delegate { RefreshConnectionStatus(); routeTimer.Start(); };
+            Closed += delegate { windowClosed = true; probeGeneration++; routeTimer.Stop(); dragPoller.Stop(); };
             PreviewKeyDown += OnWindowKeyDown;
 
             // 拖动"屏幕排列"里的方块：挂在窗口级 Preview 事件上，
@@ -281,6 +292,15 @@ namespace TypeBridgeApp
                 Foreground = new SolidColorBrush(Sub)
             });
             stack.Children.Add(BuildAddressCard());
+            StackPanel diagnostics = new StackPanel();
+            UIElement diagnosticsCard = Card("当前通道与诊断日志", diagnostics);
+            diagnostics.Children.Add(routeText);
+            diagnostics.Children.Add(Note("日志自动记录连接、切换、异常与延迟，不记录输入或剪贴板正文。复现后导出两端日志，并注明故障时间。"));
+            Button export = SecondaryButton("导出诊断日志…");
+            export.HorizontalAlignment = HorizontalAlignment.Left;
+            export.Click += delegate { Diagnostics.ExportDialog(this, DiagnosticSnapshot); };
+            diagnostics.Children.Add(export);
+            stack.Children.Add(diagnosticsCard);
 
             StackPanel hotkeyBody = new StackPanel();
             UIElement hotkeyCard = Card("切换快捷键", hotkeyBody);
@@ -447,34 +467,46 @@ namespace TypeBridgeApp
             detect.Click += delegate
             {
                 string target = hostBox.Text.Trim();
+                int targetPort;
                 if (target.Length == 0) { Fail("先填地址"); return; }
-                string[] candidates = target.Split(new char[] { ',', ';', ' ', '，', '；' },
-                    StringSplitOptions.RemoveEmptyEntries);
+                if (!int.TryParse(portBox.Text.Trim(), out targetPort) || targetPort < 1 || targetPort > 65535)
+                { Fail("端口必须是 1 到 65535 之间的数字"); return; }
+                string[] candidates = Program.ParseHostList(target);
+                int generation = ++probeGeneration;
+                string capturedPort = portBox.Text;
                 detect.IsEnabled = false;
-                detect.Content = "连接中";
+                detect.Content = "测试中";
+                probeText.Text = "正在测试全部地址…";
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
-                    bool ok = false;
-                    string hit = null;
-                    foreach (string candidate in candidates)
+                    string report;
+                    try
                     {
-                        try
+                        using (ProbeBatch batch = ProbeBatch.Run(candidates, targetPort, 1500, 1000))
                         {
-                            using (System.Net.Sockets.TcpClient probe = new System.Net.Sockets.TcpClient())
-                            {
-                                var task = probe.ConnectAsync(candidate, 4321);
-                                if (task.Wait(1500) && probe.Connected) { ok = true; hit = candidate; break; }
-                            }
+                            report = DateTime.Now.ToString("HH:mm:ss") + "  地址测试（" + targetPort + "）\r\n" + batch.Report()
+                                + (batch.Best == null ? "\r\n全部地址均未收到有效 TypeBridge 回应。"
+                                    : "\r\n本次推荐：" + NetworkPath.Endpoint(batch.Best.Host, targetPort))
+                                + "\r\n测试不会切换当前连接；保存后重新探测并选路。";
                         }
-                        catch { }
                     }
-                    Dispatcher.BeginInvoke(new Action(delegate
+                    catch (Exception error) { report = "测试失败：" + error.Message; }
+                    Diagnostics.LastManualProbe = DateTimeOffset.Now.ToString("o") + "\r\n" + report;
+                    Log.Write("manual address test:\r\n" + report);
+                    try
                     {
-                        detect.IsEnabled = true;
-                        detect.Content = "测一下";
-                        if (ok) { errorText.Visibility = Visibility.Collapsed; }
-                        else { Fail("连不上 " + target + ":4321"); }
-                    }));
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            if (windowClosed) return;
+                            detect.IsEnabled = true;
+                            detect.Content = "测一下";
+                            if (generation != probeGeneration || hostBox.Text.Trim() != target || portBox.Text != capturedPort)
+                            { probeText.Text = "地址或端口已修改，请重新测试。"; return; }
+                            probeText.Text = report;
+                            errorText.Visibility = Visibility.Collapsed;
+                        }));
+                    }
+                    catch { }
                 });
             };
             Grid.SetColumn(detect, 1);
@@ -502,7 +534,21 @@ namespace TypeBridgeApp
 
             card.Children.Add(Label("端口"));
             card.Children.Add(portRow);
+            card.Children.Add(probeText);
+            hostBox.TextChanged += delegate { InvalidateProbe(); };
+            portBox.TextChanged += delegate { InvalidateProbe(); };
             return cardHost;
+        }
+
+        private void InvalidateProbe()
+        {
+            probeGeneration++;
+            if (probeText.Text.Length > 0) probeText.Text = "地址或端口已修改，请重新测试。";
+        }
+
+        private void RefreshConnectionStatus()
+        {
+            routeText.Text = ConnectionStatus == null ? "控制通道：尚未连接" : ConnectionStatus();
         }
 
         private UIElement BuildLinkRow()

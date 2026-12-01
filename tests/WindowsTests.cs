@@ -24,6 +24,12 @@ namespace TypeBridgeApp
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--diagnostics-runtime")
+            {
+                try { DiagnosticsChecks.Runtime(); }
+                catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; }
+                return;
+            }
             if (args.Length > 0 && args[0] == "--handoff-runtime")
             {
                 try { CursorHandoffChecks.Run(); }
@@ -73,6 +79,8 @@ namespace TypeBridgeApp
                 return;
             }
             List<string> lines = new List<string>();
+            try { DiagnosticsChecks.Run(); }
+            catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; return; }
             try { ScreenLayoutChecks.Geometry(); }
             catch (Exception error) { Console.WriteLine(error.Message); Environment.ExitCode = 1; return; }
             try { ClipboardAndTakeoverChecks.ClipboardRetries(); }

@@ -55,6 +55,9 @@ import threading
 import time
 from typebridge_files import FileReceiver, push_file, valid_file_dir
 from typebridge_protocol import LineBuffer, OutputBuffer
+from typebridge_diagnostics import write_log, install_exception_logging, safe_log
+
+install_exception_logging()
 
 faulthandler.enable()
 
@@ -250,6 +253,8 @@ LAST_PEER = {"addr": None, "sock": None}   # 已确认的 Windows 控制连接�
 
 
 def log(msg):
+    msg = safe_log(msg)
+    write_log(msg)
     print("[typebridge %s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
 
@@ -1016,12 +1021,15 @@ def _build_keymap():
 # ---- 发给 Windows 的事件（带输出缓冲，非阻塞 socket 上不会写坏半行） ----
 
 def _peer_sock():
-    if not CONNS:
-        return None
-    try:
-        return list(CONNS.values())[-1]["sock"]
-    except Exception:
-        return None
+    # Diagnostics may be the newest TCP connection. Reverse input belongs to a confirmed session.
+    confirmed = LAST_PEER.get("sock")
+    for st in CONNS.values():
+        if st["sock"] is confirmed:
+            return confirmed
+    for st in reversed(list(CONNS.values())):
+        if st.get("input_session"):
+            return st["sock"]
+    return None
 
 
 def _conn_send(sock, data):
@@ -1593,6 +1601,8 @@ def broadcast(line):
     data = (line + "\n").encode("utf-8")
     sent = 0
     for st in list(CONNS.values()):
+        if not (st.get("windows_peer") or st.get("input_session")):
+            continue
         if _conn_send(st["sock"], data):
             sent += 1
     return sent
@@ -1865,13 +1875,13 @@ def _tray_icon_name():
     except Exception:
         pass
     # 没装图标包时用主题自带图标：连着用键盘图标，没连用离线图标
-    return "input-keyboard-symbolic" if CONNS else "network-offline-symbolic"
+    return "input-keyboard-symbolic" if _peer_sock() is not None else "network-offline-symbolic"
 
 
 def _tray_tooltip():
     if _RWIN["active"]:
         return "TypeBridge：正在用本机键鼠控制 Windows"
-    return "TypeBridge：Windows 已连接" if CONNS else "TypeBridge：等待 Windows 连接"
+    return "TypeBridge：Windows 已连接" if _peer_sock() is not None else "TypeBridge：等待 Windows 连接"
 
 
 def _tray_notify(title, body):
@@ -1979,17 +1989,24 @@ def _tray_switch_back(_item=None):
 def _build_tray_menu():
     menu = Gtk.Menu()
 
-    status = Gtk.MenuItem(label="Windows 已连接" if CONNS else "等待 Windows 连接")
+    peer = _peer_sock()
+    state = CONNS.get(peer.fileno()) if peer is not None else None
+    label = "控制通道：%s:%s" % state["addr"] if state else "等待 Windows 控制连接"
+    status = Gtk.MenuItem(label=label)
     status.set_sensitive(False)
     menu.append(status)
+    file_status = Gtk.MenuItem(label="文件返回通道：%s:%s" % (file_target_host(), CONF.get("file_recv_port", 4323))
+                              if file_target_host() else "文件返回通道：等待连接")
+    file_status.set_sensitive(False)
+    menu.append(file_status)
 
     switch = Gtk.MenuItem(label="切回 Windows")
-    switch.set_sensitive(bool(CONNS))
+    switch.set_sensitive(peer is not None)
     switch.connect("activate", _tray_switch_back)
     menu.append(switch)
 
     reverse = Gtk.MenuItem(label="交还键鼠给本机" if _RWIN["active"] else "用本机键鼠控制 Windows")
-    reverse.set_sensitive(bool(CONNS) or _RWIN["active"])
+    reverse.set_sensitive(peer is not None or _RWIN["active"])
     reverse.connect("activate", _tray_toggle_reverse)
     menu.append(reverse)
 
@@ -2083,13 +2100,21 @@ def confirm_file_peer(sock):
     st["windows_peer"] = True
     address = st["addr"][0]
     changed = LAST_PEER["addr"] != address
+    route_changed = LAST_PEER.get("sock") is not sock
     LAST_PEER.update(addr=address, sock=sock)
     if changed:
         log("file target -> %s (confirmed control %s)" % (file_target_host(), address))
+    if route_changed:
+        refresh_tray()
 
 
 def handle_line(line, sock):
     """返回 False 表示对端请求断开(QUIT)"""
+    if line.split(" ", 1)[0] in ("T", "K", "M", "B", "W", "P", "C", "OWN", "SW", "RGW"):
+        state = CONNS.get(sock.fileno())
+        if state is not None and state["sock"] is sock and not state.get("input_session"):
+            state["input_session"] = True
+            refresh_tray()
     if line == "PING":
         try:
             _conn_send(sock, b"PONG\n")
@@ -2319,15 +2344,8 @@ def on_accept(fd, cond):
         return True
     refresh_tray()
     log("client connected: %s:%s" % (addr[0], addr[1]))
-    # 新连接 = 对端是刚起来的进程，SW/OWN 都会重新下发。
-    # 先把旧会话的归属标记清掉：上次断线时若停在「Windows 正在驱动本机」，
-    # win_owns 会残留成 1，边缘进入就会一直走「本机鼠标活动」分支，
-    # 表现成「推边有时候要推好几下」。
-    _RWIN["win_owns"] = False
-    LAST_INPUT_IN["t"] = 0.0
-    _EDGE["px"] = -1
-    _EDGE["py"] = -1
-    _EDGE["since"] = 0.0
+    # A PING-only diagnostics connection must not reset the active input session.
+    # Real Windows clients explicitly send OWN on session initialization.
     st["reader"] = GLib.io_add_watch(conn.fileno(),
                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
                             on_data, conn, addr)
@@ -2349,8 +2367,9 @@ def on_data(fd, cond, conn, addr):
         return drop(fd, "recv error")
     if not data:
         return drop(fd, "client closed: %s" % addr[0])
-    # 反向共享靠这条时间戳判断链路是不是还活着（Windows 每秒发 PING）
-    LAST_RX["t"] = time.time()
+    # Only the confirmed session keeps the control watchdog alive.
+    if st.get("windows_peer") or st.get("input_session") or _RWIN.get("sock") is conn:
+        LAST_RX["t"] = time.time()
     try:
         if not process_buffer(st, data):
             return drop(fd, "quit: %s" % addr[0])
@@ -2386,9 +2405,12 @@ def drop(fd, msg):
         # 否则用户会被锁在自己的桌面外面（X 只在进程退出时才自动释放）
         if _RWIN["active"] and _RWIN["sock"] is st["sock"]:
             _leave("连接断开", tell_windows=False)
-        release_mouse_buttons("disconnect")
-        # 客户端走了，没人再控制这台机器，指针必须恢复可见
-        set_pointer_visible(True)
+        if (st.get("windows_peer") or st.get("input_session")) and LAST_PEER.get("addr") is None:
+            release_mouse_buttons("disconnect")
+            _RWIN["win_owns"] = False
+            LAST_INPUT_IN["t"] = 0.0
+            _EDGE.update(px=-1, py=-1, since=0.0)
+            set_pointer_visible(True)
         refresh_tray()
     log(msg)
     return False

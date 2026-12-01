@@ -104,6 +104,7 @@ namespace TypeBridgeApp
                     AppDomain.CurrentDomain.ProcessExit += delegate
                     {
                         GlobalMouseHook.RestoreSystemCursors();
+                        Log.Current.Flush(1500);
                     };
                     // 鼠标钩子拿到的是物理像素坐标，声明 DPI 感知后才能和光标坐标对齐
                     try { SetProcessDPIAware(); } catch { }
@@ -290,23 +291,8 @@ namespace TypeBridgeApp
 
         private static void LogException(Exception ex)
         {
-            if (ex == null)
-                return;
-            try
-            {
-                string path = System.IO.Path.Combine(
-                    AppDomain.CurrentDomain.BaseDirectory, "typebridge-error.log");
-                System.IO.File.AppendAllText(
-                    path,
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + ex + "\r\n\r\n");
-            }
-            catch { }
+            Log.Exception(ex);
         }
     }
 
-    /// <summary>
-    /// 轻量诊断日志：记录模式切换、热键命中、连接状态。
-    /// 出问题时直接看 typebridge.log 就能定位，不用再靠猜。
-    /// 超过 256KB 自动轮换成 .1 一份，不会无限增长。
-    /// </summary>
 }

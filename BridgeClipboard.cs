@@ -156,9 +156,13 @@ namespace TypeBridgeApp
                 socket = new TcpClient();
                 socket.NoDelay = true;
                 string[] fileHosts = FileTargetHosts();
+                string route = NetworkPath.Endpoint(fileHosts[0], filePort);
+                lastFileRoute = route + "（图片发送中）";
+                Log.Write("clipboard image route: " + route);
                 if (!socket.ConnectAsync(fileHosts[0], filePort).Wait(4000))
                 {
-                    Log.Write("clipboard image: 连不上文件端口 " + filePort);
+                    lastFileRoute = route + "（图片连接超时）";
+                    Log.Write("clipboard image: 连不上 " + route);
                     return;
                 }
 
@@ -171,10 +175,13 @@ namespace TypeBridgeApp
                 target.Flush();
 
                 string reply = ReadReply(socket);
+                lastFileRoute = route + (reply != null && reply.StartsWith("OK", StringComparison.Ordinal)
+                    ? "（图片发送成功）" : "（图片发送失败）");
                 Log.Write("clipboard image -> ubuntu: " + (reply ?? "(no reply)"));
             }
             catch (Exception ex)
             {
+                lastFileRoute = lastFileRoute.Replace("（图片发送中）", "（图片发送失败）");
                 Log.Write("clipboard image upload failed: " + ex.Message);
             }
             finally

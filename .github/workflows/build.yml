@@ -40,6 +40,10 @@ jobs:
         shell: pwsh
         run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --edge-runtime
 
+      - name: 验证多地址测试与诊断界面
+        shell: pwsh
+        run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --diagnostics-runtime
+
       - name: 验证远程鼠标移动与本机接管
         shell: pwsh
         run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --clipboard-sync
@@ -76,7 +80,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             export VERSION="${GITHUB_REF_NAME#v}"
           else
-            export VERSION="3.8.3"
+            export VERSION="3.8.4"
           fi
           bash ubuntu/build-deb.sh
 
@@ -93,6 +97,9 @@ jobs:
     needs: [windows-exe, ubuntu-deb]
     runs-on: ubuntu-latest
     steps:
+      - name: 检出发布说明
+        uses: actions/checkout@v4
+
       - name: 下载构建产物
         uses: actions/download-artifact@v4
         with:
@@ -100,10 +107,21 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: 生成安装包校验和
+        working-directory: release-assets
+        run: sha256sum TypeBridge.exe TypeBridgeSetup.exe typebridge_*.deb > SHA256SUMS.txt
+
       - name: 发布到 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: TypeBridge ${{ github.ref_name }} 正式版
+          body_path: docs/releases/${{ github.ref_name }}.md
+          draft: false
+          prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/TypeBridge.exe
             release-assets/TypeBridgeSetup.exe
             release-assets/typebridge_*.deb
+            release-assets/SHA256SUMS.txt

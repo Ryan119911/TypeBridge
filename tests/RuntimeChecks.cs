@@ -122,6 +122,12 @@ namespace TypeBridgeApp
                     Console.WriteLine("PASS file receiver recovers after temporary port conflict");
                 }
                 Until(delegate { return Field("stream") != null; }, "runtime connects");
+                Until(delegate { return (double)Field("lastRttMs") > 0; }, "runtime has measured service RTT");
+                if (Convert.ToString(Field("activeHost")) != "127.0.0.1") throw new Exception("active route missing");
+                if (Convert.ToString(Field("activePath")).IndexOf("127.0.0.1", StringComparison.Ordinal) < 0)
+                    throw new Exception("actual socket route missing");
+                if ((int)Field("remoteWidth") != 1280 || (int)Field("remoteHeight") != 800)
+                    throw new Exception("probe lost initial screen greeting");
                 if (!baseline)
                 {
                     ScreenLayoutChecks.Application(context);

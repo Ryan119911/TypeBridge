@@ -568,8 +568,16 @@ namespace TypeBridgeApp
             string lastProblem = null;
             foreach (string host in FileTargetHosts())
             {
+                lastFileRoute = NetworkPath.Endpoint(host, filePort) + "（文件发送中）";
+                Log.Write("file route attempt: " + lastFileRoute);
                 if (FileSender.Upload(host, filePort, path, progress, out error, out destination))
+                {
+                    lastFileRoute = NetworkPath.Endpoint(host, filePort) + "（文件发送成功）";
+                    Log.Write("file route success: " + lastFileRoute);
                     return true;
+                }
+                lastFileRoute = NetworkPath.Endpoint(host, filePort) + "（文件发送失败）";
+                Log.Write("file route failed: " + lastFileRoute + "; " + error);
                 lastProblem = error;
             }
             error = lastProblem ?? "连不上文件端口 " + filePort;
@@ -602,6 +610,5 @@ namespace TypeBridgeApp
             hosts = Program.ParseHostList(ip);
         }
 
-        /// <summary>在已经连上的 socket 上打一次 PING，返回往返毫秒；失败返回 -1。</summary>
     }
 }

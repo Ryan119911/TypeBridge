@@ -8,7 +8,7 @@ if (-not (Test-Path $compiler)) { throw 'Missing .NET Framework C# compiler' }
 $wpf = Join-Path (Split-Path $compiler) 'WPF'
 $xaml = Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Xaml" -Filter System.Xaml.dll -Recurse |
     Select-Object -First 1 -ExpandProperty FullName
-$references = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll',
+$references = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.IO.Compression.dll',
     "$wpf\PresentationFramework.dll", "$wpf\PresentationCore.dll", "$wpf\WindowsBase.dll", $xaml)
 $arguments = @('/nologo', '/optimize+', '/codepage:65001', '/platform:anycpu')
 $arguments += $references | ForEach-Object { '/reference:' + $_ }

@@ -32,7 +32,8 @@ namespace TypeBridgeApp
             // 反向共享用的信息：本机屏幕尺寸 + 本机在 Ubuntu 的哪一侧（决定它从哪条边推过来）
             SendScreenLayout();
             int generation = senderGeneration;
-            readerThread = new System.Threading.Thread(delegate () { ReadLoop(target, generation); });
+            HeartbeatClock clock = heartbeat;
+            readerThread = new System.Threading.Thread(delegate () { ReadLoop(target, generation, clock); });
             readerThread.IsBackground = true;
             readerThread.Start();
         }
@@ -43,7 +44,7 @@ namespace TypeBridgeApp
             readerThread = null;
         }
 
-        private void ReadLoop(NetworkStream target, int generation)
+        private void ReadLoop(NetworkStream target, int generation, HeartbeatClock clock)
         {
             byte[] buffer = new byte[8192];
             LineFramer framer = new LineFramer();
@@ -56,6 +57,7 @@ namespace TypeBridgeApp
                     framer.Feed(buffer, count, delegate(string line)
                     {
                         if (generation != senderGeneration) return;
+                        HeartbeatSample heartbeatSample = line == "PONG" ? clock.Received() : null;
                         int queued = System.Threading.Interlocked.Increment(ref queuedIncoming);
                         int characters = System.Threading.Interlocked.Add(ref queuedIncomingCharacters, line.Length);
                         try
@@ -66,7 +68,11 @@ namespace TypeBridgeApp
                             {
                                 try
                                 {
-                                    if (!disposed && generation == senderGeneration) HandleServerLine(line);
+                                    if (!disposed && generation == senderGeneration)
+                                    {
+                                        if (heartbeatSample != null) RecordHeartbeat(heartbeatSample);
+                                        HandleServerLine(line);
+                                    }
                                 }
                                 finally
                                 {
@@ -93,18 +99,6 @@ namespace TypeBridgeApp
             if (line == "PONG")
             {
                 lastPongUtc = DateTime.UtcNow;
-                if (pingSentTs != 0)
-                {
-                    lastRttMs = (System.Diagnostics.Stopwatch.GetTimestamp() - pingSentTs)
-                        * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                    pingSentTs = 0;
-                    // 延迟明显变高时记一笔，方便判断是不是被 TUN / 代理绕远了
-                    if (lastRttMs > 120 && Environment.TickCount - lastSlowWarnTick > 20000)
-                    {
-                        lastSlowWarnTick = Environment.TickCount;
-                        Log.Write("network slow: rtt=" + lastRttMs.ToString("0") + "ms");
-                    }
-                }
                 return;
             }
             if (line.Length >= 2 && line[0] == 'S' && line[1] == ' ')
@@ -217,49 +211,6 @@ namespace TypeBridgeApp
             }
         }
 
-        private static double MeasurePing(TcpClient client, int timeoutMs)
-        {
-            try
-            {
-                client.ReceiveTimeout = timeoutMs;
-                NetworkStream socket = client.GetStream();
-                byte[] question = Encoding.UTF8.GetBytes("PING\n");
-                long started = System.Diagnostics.Stopwatch.GetTimestamp();
-                socket.Write(question, 0, question.Length);
-                socket.Flush();
-
-                byte[] buffer = new byte[256];
-                StringBuilder seen = new StringBuilder();
-                // Environment.TickCount 是 int，加 timeoutMs 会溢出，且约 24.9 天回绕一次；
-                // 用单调的 Stopwatch 计时就没有这个窗口。
-                while ((System.Diagnostics.Stopwatch.GetTimestamp() - started)
-                       * 1000.0 / System.Diagnostics.Stopwatch.Frequency < timeoutMs)
-                {
-                    int count = socket.Read(buffer, 0, buffer.Length);
-                    if (count <= 0)
-                        break;
-                    seen.Append(Encoding.UTF8.GetString(buffer, 0, count));
-                    if (seen.ToString().IndexOf("PONG", StringComparison.Ordinal) >= 0)
-                    {
-                        return (System.Diagnostics.Stopwatch.GetTimestamp() - started)
-                            * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                    }
-                }
-                return -1;
-            }
-            catch
-            {
-                return -1;
-            }
-            finally
-            {
-                // 测完必须把接收超时清掉：这条连接会被直接拿去当正式会话，
-                // 留着 700ms 超时的话，空闲超过 700ms 读取就抛异常，读线程直接退出，
-                // 于是 PONG 再也收不到 —— 表现就是"鼠标在 Ubuntu 上但 3 秒后被强行收回"。
-                try { client.ReceiveTimeout = 0; }
-                catch { }
-            }
-        }
 
         private void ConnectToServer()
         {
@@ -275,80 +226,25 @@ namespace TypeBridgeApp
             // 期间全局钩子回调超时，按键鼠标会漏进 Windows。
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
-                List<TcpClient> opened = new List<TcpClient>();
-                StringBuilder report = new StringBuilder();
-                double bestRtt = double.MaxValue;
-                TcpClient best = null;
-                string bestHost = null;
-
-                // 并行探测：TUN / 代理可能把某条路径拖到几百毫秒，另一条却是直连，
-                // 所以每次都实测，用最快的那个，而不是死守配置里的第一个地址。
-                // 先把所有候选的连接同时发出去，避免一条不通的地址拖慢整次连接
-                List<System.Threading.Tasks.Task> pending = new List<System.Threading.Tasks.Task>();
-                List<TcpClient> probes = new List<TcpClient>();
-                foreach (string target in targets)
-                {
-                    TcpClient probe = new TcpClient();
-                    try { probe.NoDelay = true; } catch { }
-                    probes.Add(probe);
-                    try { pending.Add(probe.ConnectAsync(target, targetPort)); }
-                    catch { }
-                }
+                TcpClient candidate = null;
+                ProbeResult selected = null;
+                string report;
                 try
                 {
-                    if (pending.Count > 0)
-                        System.Threading.Tasks.Task.WaitAll(pending.ToArray(), 900);
-                }
-                catch { }
-
-                for (int index = 0; index < probes.Count; index++)
-                {
-                    string target = targets[index];
-                    TcpClient probe = probes[index];
-                    if (!probe.Connected)
+                    using (ProbeBatch batch = ProbeBatch.Run(targets, targetPort, 900, 700))
                     {
-                        try { probe.Close(); }
-                        catch { }
-                        report.Append(target + " 连不上；");
-                        continue;
-                    }
-
-                    double rtt = MeasurePing(probe, 700);
-                    if (rtt <= 0)
-                    {
-                        try { probe.Close(); }
-                        catch { }
-                        report.Append(target + " 无响应；");
-                        continue;
-                    }
-                    report.Append(target + " " + rtt.ToString("0.0") + "ms；");
-                    opened.Add(probe);
-                    if (rtt < bestRtt)
-                    {
-                        bestRtt = rtt;
-                        best = probe;
-                        bestHost = target;
+                        report = batch.Report();
+                        selected = batch.Best;
+                        candidate = batch.TakeBest();
                     }
                 }
-
-                // 没选中的按顺序关掉，只留最快那条
-                for (int i = 0; i < opened.Count; i++)
-                {
-                    if (!object.ReferenceEquals(opened[i], best))
-                    {
-                        try { opened[i].Close(); }
-                        catch { }
-                    }
-                }
-
-                TcpClient candidate = best;
-                string host = bestHost;
+                catch (Exception error) { report = "探测失败：" + error.Message; }
+                string host = selected == null ? null : selected.Host;
+                double bestRtt = selected == null ? -1 : selected.RttMs;
                 bool ok = candidate != null;
-                if (ok)
-                    Log.Write("path pick: " + host + ":" + targetPort + " rtt="
-                        + bestRtt.ToString("0.0") + "ms  候选[" + report + "]");
-                else
-                    Log.Write("connect failed: " + report);
+                lastProbeReport = DateTimeOffset.Now.ToString("o") + "\r\n" + report;
+                Log.Write((ok ? "path pick: " + NetworkPath.Endpoint(host, targetPort) : "connect failed")
+                    + "\r\n" + report);
 
                 try
                 {
@@ -370,11 +266,15 @@ namespace TypeBridgeApp
                         client = candidate;
                         stream = candidate.GetStream();
                         activeHost = host;
+                        activePath = selected.LocalEndpoint + " → " + selected.RemoteEndpoint
+                            + "\r\n本地网卡：" + selected.Adapter;
+                        heartbeat.Reset();
+                        foreach (string greeting in selected.Greeting) HandleServerLine(greeting);
                         lastRttMs = bestRtt;
                         // 刚连上不能立刻被看门狗判死
                         lastPongUtc = DateTime.UtcNow;
                         Log.Write("connected " + host + ":" + targetPort
-                            + " (" + bestRtt.ToString("0.0") + "ms)");
+                            + " (" + bestRtt.ToString("0.0") + "ms) " + activePath);
                         // 写超时：半死链路上 Write 最多卡 4 秒就报错，
                         // 不至于把 UI 线程外的发送线程卡几十秒才判死
                         try { stream.WriteTimeout = 4000; }
@@ -438,15 +338,17 @@ namespace TypeBridgeApp
             if (outgoing != null) outgoing.Dispose();
             ControlQueue queue = new ControlQueue();
             outgoing = queue;
+            HeartbeatClock clock = new HeartbeatClock();
+            heartbeat = clock;
             int generation = ++senderGeneration;
             System.Threading.Thread senderThread = new System.Threading.Thread(
-                delegate() { SenderLoop(target, queue, generation); });
+                delegate() { SenderLoop(target, queue, generation, clock); });
             senderThread.IsBackground = true;
             senderThread.Name = "TypeBridge-Sender";
             senderThread.Start();
         }
 
-        private void SenderLoop(NetworkStream target, ControlQueue queue, int generation)
+        private void SenderLoop(NetworkStream target, ControlQueue queue, int generation, HeartbeatClock clock)
         {
             while (senderGeneration == generation)
             {
@@ -457,11 +359,13 @@ namespace TypeBridgeApp
                 try
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
+                    if (line == "PING") clock.Sending();
                     target.Write(bytes, 0, bytes.Length);
                     target.Flush();
                 }
-                catch
+                catch (Exception error)
                 {
+                    Log.Write("sender stopped: " + error.Message);
                     NotifyConnectionLost(generation);
                     return;
                 }
@@ -537,8 +441,7 @@ namespace TypeBridgeApp
             SelfHealInput();
             if (stream != null)
             {
-                pingSentTs = System.Diagnostics.Stopwatch.GetTimestamp();
-                SendLine("PING");
+                if (heartbeat.Begin() && !SendLine("PING")) heartbeat.Reset();
 
                 // 接管态 3 秒兜底（不能把人困在远端）；Windows 模式下放宽到 8 秒。
                 // 3.6.2 曾让两种状态都用 3 秒：一次 4 秒的网络抖动就触发断线，
@@ -596,6 +499,12 @@ namespace TypeBridgeApp
             catch { }
             client = null;
             stream = null;
+            activeHost = null;
+            activePath = string.Empty;
+            lastRttMs = 0;
+            lastSendQueueMs = lastUiWaitMs = 0;
+            heartbeat.Reset();
+            UpdateRouteStatus();
             // 作废旧发送线程：它持有自己的队列与流，醒来后看到世代不符就退出
             senderGeneration++;
             if (outgoing != null) outgoing.Dispose();

@@ -91,6 +91,69 @@ class PeerRoutingTests(unittest.TestCase):
         self.assertEqual(probe[0].recv(4096), b'PONG\n')
         self.assertEqual(self.peer(), 'PEER ' + self.ACTIVE)
 
+    def test_diagnostic_probe_preserves_input_ownership_edge_and_watchdog(self):
+        self.connect(self.ACTIVE, confirmed=True)
+        self.d._RWIN['win_owns'] = True
+        self.d.LAST_INPUT_IN['t'] = 123.0
+        self.d.LAST_RX['t'] = 456.0
+        self.d._EDGE.update(px=20, py=30, since=88.0)
+        probe = self.connect(self.PROBE)
+        self.send(probe, 'PING')
+        self.assertEqual(probe[0].recv(4096), b'PONG\n')
+        self.disconnect(probe)
+        self.assertTrue(self.d._RWIN['win_owns'])
+        self.assertEqual(self.d.LAST_INPUT_IN['t'], 123.0)
+        self.assertEqual(self.d.LAST_RX['t'], 456.0)
+        self.assertEqual(self.d._EDGE['since'], 88.0)
+        self.d.release_mouse_buttons.assert_not_called()
+        self.d.set_pointer_visible.assert_not_called()
+
+    def test_last_control_disconnect_still_releases_buttons(self):
+        active = self.connect(self.ACTIVE, confirmed=True)
+        self.d._RWIN['win_owns'] = True
+        self.disconnect(active)
+        self.d.release_mouse_buttons.assert_called_once_with('disconnect')
+        self.assertFalse(self.d._RWIN['win_owns'])
+
+    def test_probe_cannot_take_reverse_input_or_clipboard(self):
+        active = self.connect(self.ACTIVE, confirmed=True)
+        probe = self.connect(self.PROBE)
+        self.assertIs(self.d._peer_sock(), active[1])
+        self.assertEqual(self.d.broadcast('C "fixture"'), 1)
+        self.assertEqual(active[0].recv(4096), b'C "fixture"\n')
+        probe[0].settimeout(.05)
+        with self.assertRaises(socket.timeout):
+            probe[0].recv(4096)
+
+    def test_probe_alone_is_not_a_reverse_input_target(self):
+        self.connect(self.PROBE)
+        self.assertIsNone(self.d._peer_sock())
+        self.assertEqual(self.d.broadcast('C "fixture"'), 0)
+
+    def test_tray_updates_control_and_file_routes_after_handshake(self):
+        active = self.connect(self.ACTIVE)
+        self.assertIn('等待', self.d._tray_tooltip())
+        snapshots = []
+
+        def capture_menu():
+            menu = self.d._build_tray_menu()
+            snapshots.append([item.get_label() for item in menu.get_children()[:2]])
+            menu.destroy()
+
+        self.d.refresh_tray.side_effect = capture_menu
+        self.send(active, 'SW 2560 1440 left')
+        self.assertTrue(snapshots, 'confirmed connection must refresh an already-open indicator menu')
+        self.assertEqual(snapshots[-1][0], '控制通道：%s:12345' % self.ACTIVE)
+        self.assertEqual(snapshots[-1][1], '文件返回通道：%s:%s' % (
+            self.ACTIVE, self.d.CONF.get('file_recv_port', 4323)))
+        self.assertIn('已连接', self.d._tray_tooltip())
+
+    def test_nonconfirmed_input_session_still_releases_buttons(self):
+        local = self.connect('127.0.0.1')
+        self.send(local, 'OWN 1')
+        self.disconnect(local)
+        self.d.release_mouse_buttons.assert_called_once_with('disconnect')
+
     def test_installer_reaches_receiver_after_losing_probe_closes(self):
         self.connect(self.ACTIVE, confirmed=True)
         probe = self.connect(self.PROBE)

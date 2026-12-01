@@ -41,8 +41,7 @@ namespace TypeBridgeApp
         private string ip = "127.0.0.1";
         /// <summary>ip 可以写成"地址1, 地址2"，连接时并行探测，自动用延迟最低的那个。</summary>
         private string[] hosts = new string[0];
-        private long pingSentTs;
-        private int lastSlowWarnTick;
+        private HeartbeatClock heartbeat = new HeartbeatClock();
         private double lastRttMs;
         private int port = 4321;
         private int filePort = 4322;
@@ -197,6 +196,7 @@ namespace TypeBridgeApp
             trayMenu.Items.Add(openRemoteDirItem);
             trayMenu.Items.Add(dropPadItem);
             trayMenu.Items.Add(settingsItem);
+            InitializeDiagnosticsMenu();
             trayMenu.Items.Add(administratorItem);
             trayMenu.Items.Add(integrationSeparator);
             trayMenu.Items.Add(uninstallItem);
@@ -513,6 +513,8 @@ namespace TypeBridgeApp
                     ip, port, keyboardHotkey, mouseHotkey, linkMouse, edgeSwitch, switchEdge,
                     recvDir, remoteDir, firstRun, layoutOffset, reverseEnable, integration,
                     remotePosition, remoteWidth, remoteHeight);
+                form.ConnectionStatus = ConnectionSummary;
+                form.DiagnosticSnapshot = DiagnosticSnapshot;
                 {
                     if (form.ShowDialog() != true)
                         return;
@@ -755,6 +757,7 @@ namespace TypeBridgeApp
 
         private void UpdateStatus()
         {
+            UpdateRouteStatus();
             bool wasConnected = mouseHook.Connected;
             mouseHook.Connected = stream != null;
             if (mouseHook.Connected && !wasConnected && mouseMode && mouseHook.Enabled)

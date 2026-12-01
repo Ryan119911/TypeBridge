@@ -7,7 +7,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
+from datetime import datetime
 from pathlib import Path
+
+# The source layout keeps this UI under ubuntu/, while packages put it beside the daemon.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from typebridge_diagnostics import export_diagnostics
 
 import gi
 
@@ -93,6 +100,8 @@ class TypeBridgeWindow(Gtk.Window):
         self.config = load_config()
         self.active = False
         self.loaded = False
+        self.closed = False
+        self.connect("destroy", self.on_destroy)
 
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
@@ -122,6 +131,17 @@ class TypeBridgeWindow(Gtk.Window):
         outer.pack_start(self.build_status_card(), False, False, 0)
         outer.pack_start(self.build_address_card(), False, False, 0)
         outer.pack_start(self.build_settings_card(), False, False, 0)
+        diagnostics = Gtk.Frame(label="诊断日志")
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.set_border_width(14)
+        hint = Gtk.Label(label="复现故障后导出日志，并注明发生时间和操作步骤。日志包含服务、连接和异常信息。", xalign=0)
+        hint.set_line_wrap(True)
+        body.pack_start(hint, False, False, 0)
+        self.export_button = Gtk.Button(label="导出诊断日志…")
+        self.export_button.connect("clicked", self.on_export)
+        body.pack_start(self.export_button, False, False, 0)
+        diagnostics.add(body)
+        outer.pack_start(diagnostics, False, False, 0)
 
         self.message_label = Gtk.Label(xalign=0)
         self.message_label.set_line_wrap(True)
@@ -311,6 +331,37 @@ class TypeBridgeWindow(Gtk.Window):
 
     def on_start(self, _button):
         self.systemctl_action("start", "服务已启动")
+
+    def on_destroy(self, *_args):
+        self.closed = True
+
+    def on_export(self, _button):
+        dialog = Gtk.FileChooserDialog(title="导出 TypeBridge 诊断日志", transient_for=self,
+                                       action=Gtk.FileChooserAction.SAVE)
+        dialog.add_buttons("取消", Gtk.ResponseType.CANCEL, "保存", Gtk.ResponseType.OK)
+        dialog.set_do_overwrite_confirmation(True)
+        dialog.set_current_name("TypeBridge-诊断-Ubuntu-%s.zip" % datetime.now().strftime("%Y%m%d-%H%M%S"))
+        response = dialog.run()
+        path = dialog.get_filename() if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        if not path:
+            return
+        self.export_button.set_sensitive(False)
+        self.show_message("正在收集诊断日志…")
+
+        def finish(message, failed):
+            if not self.closed:
+                self.export_button.set_sensitive(True)
+                self.show_message(message, failed)
+            return False
+
+        def collect():
+            try:
+                export_diagnostics(path, CONF_FILE)
+                GLib.idle_add(finish, "诊断日志已保存：" + path, False)
+            except Exception as exc:
+                GLib.idle_add(finish, "导出失败：" + str(exc), True)
+        threading.Thread(target=collect, name="TypeBridge-Export", daemon=True).start()
 
     def on_stop(self, _button):
         self.systemctl_action("stop", "服务已停止")

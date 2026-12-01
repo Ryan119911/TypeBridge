@@ -86,6 +86,8 @@ class DaemonTests(unittest.TestCase):
     def setUp(self):
         self.peer = Peer(self.port)
         self.peer.until('S ')
+        # Real clients identify their input session before requesting reverse control.
+        self.peer.send('OWN 0')
 
     def tearDown(self):
         self.peer.close()
@@ -143,6 +145,7 @@ class DaemonTests(unittest.TestCase):
         time.sleep(.6)
         self.peer = Peer(self.port)
         self.peer.until('S ')
+        self.peer.send('OWN 0')
         self.start_reverse()
         self.peer.send('RGW 0')
         time.sleep(.6)

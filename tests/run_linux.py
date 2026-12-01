@@ -11,6 +11,7 @@ xvfb = os.environ.get('TYPEBRIDGE_XVFB') or shutil.which('Xvfb')
 if not xvfb:
     raise SystemExit('Set TYPEBRIDGE_XVFB to an Xvfb executable')
 env = dict(os.environ, DISPLAY=':97', XAUTHORITY='/nonexistent',
+           TYPEBRIDGE_LOG_DIR=str(root / 'test-diagnostics-logs'),
            DBUS_SESSION_BUS_ADDRESS='unix:path=/nonexistent')
 with open(root / 'test-linux-xvfb.log', 'w') as log:
     server = subprocess.Popen([xvfb, ':97', '-screen', '0', '1280x800x24', '-nolisten', 'tcp', '-ac'],

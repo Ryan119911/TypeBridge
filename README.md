@@ -11,6 +11,8 @@ TypeBridge 让 Windows 上的输入直接进入 Ubuntu 当前窗口：键盘、�
 [![Build TypeBridge](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml/badge.svg)](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/Ryan119911/TypeBridge)](https://github.com/Ryan119911/TypeBridge/releases)
 
+**推荐下载 [3.8.4 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.8.4)**：新增双端日志导出、多 IP 延迟测试和实际通道显示，排查其他电脑上的连接、切换和传输问题更方便。建议 Windows 与 Ubuntu 两端一起升级；[查看完整更新说明](docs/releases/v3.8.4.md)。
+
 ## 适合谁用
 
 - 两台机器（Windows + Ubuntu）摆在一起，想用一套键鼠操控，桌面不用摆两个键盘。
@@ -82,13 +84,30 @@ Ubuntu 的位置保存在 `typebridge.ini` 的 `ubuntu_position=x,y`（Windows �
 - 键盘与鼠标可**联动**（一个键一起切），也可**分开**（两个快捷键各管一边，适合鼠标在 Windows 查资料、键盘在 Ubuntu 输入）。
 - **安装版**：独立的 `TypeBridgeSetup.exe` 会把程序装到固定目录并自动注册开始菜单，桌面快捷方式和开机自启可在安装时勾选；装好后也能在设置页「开机与快捷方式」里随时改。
 
+## 连接测试与诊断日志
+
+以下功能从 3.8.4 正式版开始提供。
+
+Windows 设置页输入多个地址后点击「测一下」，会按当前端口并行测试所有地址，逐项显示 TypeBridge PING/PONG 往返延迟（ms）、本地网卡和失败原因，并标记本次最快的地址。只接受 TCP 连接但不返回有效 PONG 的服务会报告失败。测试不会更换正在使用的连接；保存或断线重连时会重新探测并选择当时最快的有效地址。
+
+「当前通道与诊断日志」显示实际控制 IP/端口、本地和远端 socket 地址、本地网卡、服务往返、发送排队和界面等待。托盘菜单也显示当前控制通道。服务往返包含服务端处理，并非纯 ICMP 延迟；网卡名称代表应用的本地出口，不保证 VPN 的底层直连/中继路径。文件/图片通道单独显示最近传输的目标和结果，文件通道可能回退到其他候选 IP，Ubuntu 返回路径也可能由 `file_send_host` 单独指定。
+
+Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断探测连接不会接管反向键鼠、收到剪贴板广播，或清理已连接会话的按键状态。
+
+在出现问题的电脑上复现后，从 Windows 托盘或设置页、Ubuntu 设置页点击「导出诊断日志」，保存 ZIP；两端分别导出，并附发生时间、操作步骤及现象。诊断包包含版本/源码哈希、系统与网络摘要、实际连接、近期轮转日志和异常，不包含键盘输入正文、剪贴板正文或传输文件内容。IP、目录和文件名可能出现在诊断信息中。
+
+- Windows 日志：`%LOCALAPPDATA%\TypeBridge\logs`，不可写时回退到 `%TEMP%\TypeBridge\logs`；磁盘失败时仍保留本次进程的近期内存记录。
+- Ubuntu 日志：`${XDG_STATE_HOME:-~/.local/state}/typebridge/logs`；导出时同时收集 TypeBridge 用户服务最近两小时、最多 2,000 行 journal。日志每份约 1 MiB，保留当前文件和三个历史文件；后台队列有上限。
+- Ubuntu 界面打不开时可执行：`python3 /usr/lib/typebridge/typebridge_diagnostics.py --export ~/TypeBridge-诊断.zip`。服务未启动、日志不存在或个别诊断命令不可用时，包中会明确记录，不要求重启或管理员权限。
+
 ## 安装
 
 ### 下载
 
-- Windows 安装版：`TypeBridgeSetup.exe`（推荐，自动注册开始菜单）
-- Windows 免安装：`TypeBridge.exe`（单文件直接运行）
-- Ubuntu：`typebridge_<版本>_all.deb`
+- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/TypeBridgeSetup.exe)（自动注册开始菜单）
+- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/TypeBridge.exe)（单文件直接运行）
+- **Ubuntu 推荐 DEB**：[typebridge_3.8.4_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/typebridge_3.8.4_all.deb)
+- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.4/SHA256SUMS.txt)
 - 最新版本：<https://github.com/Ryan119911/TypeBridge/releases/latest>
 
 每台 Windows 都只连接**你自己填写的 Ubuntu**，项目没有中央服务器。
@@ -111,7 +130,7 @@ Ubuntu 的位置保存在 `typebridge.ini` 的 `ubuntu_position=x,y`（Windows �
 ```bash
 sudo apt install -y python3-gi gir1.2-gtk-3.0 xdotool
 install -Dm755 typebridge-ubuntu.py ~/.local/bin/typebridge.py
-install -m644 typebridge_protocol.py typebridge_files.py ~/.local/bin/
+install -m644 typebridge_protocol.py typebridge_files.py typebridge_diagnostics.py ~/.local/bin/
 ```
 
 `~/.config/systemd/user/typebridge.service`：
