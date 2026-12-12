@@ -487,6 +487,7 @@ namespace TypeBridgeApp
             RemoteInput.ReleaseAll();
             keyboardMode = false;
             hook.Enabled = false;
+            mouseHook.KeyboardRemote = false;
             // 先补发鼠标 up，再断开，避免 Ubuntu 端卡在拖拽状态
             mouseHook.ReleaseAll();
             StopReader();

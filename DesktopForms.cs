@@ -92,6 +92,9 @@ namespace TypeBridgeApp
             }
         }
 
+        [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] private static extern IntPtr SetActiveWindow(IntPtr window);
+
         internal void ShowMessage(string title, string message)
         {
             titleLabel.Text = title;
@@ -105,7 +108,14 @@ namespace TypeBridgeApp
             hideTimer.Stop();
             hideTimer.Start();
             if (!Visible)
+            {
+                // WinForms can still activate the toast on this UI thread.
+                // Keep the parked input window active during a hotkey switch.
+                IntPtr active = GetActiveWindow();
                 Show();
+                if (active != IntPtr.Zero && GetActiveWindow() == Handle)
+                    SetActiveWindow(active);
+            }
             else
                 Invalidate();
         }

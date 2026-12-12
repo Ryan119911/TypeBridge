@@ -702,6 +702,7 @@ namespace TypeBridgeApp
                 Log.Write("keyboard mode=" + (remote ? "Ubuntu" : "Windows"));
             keyboardMode = remote;
             hook.Enabled = remote;
+            mouseHook.KeyboardRemote = remote;
             UpdateStatus();
             SyncRemoteCursor();
             if (notify && switchToast)

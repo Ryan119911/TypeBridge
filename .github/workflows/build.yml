@@ -48,6 +48,10 @@ jobs:
         shell: pwsh
         run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --clipboard-sync
 
+      - name: 验证金铲铲前台窗口与远程滚轮隔离
+        shell: pwsh
+        run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --wheel-runtime
+
       - name: 验证多屏排列、共享边段与切屏落点
         shell: pwsh
         run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --layout-runtime
@@ -80,7 +84,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             export VERSION="${GITHUB_REF_NAME#v}"
           else
-            export VERSION="3.8.5"
+            export VERSION="3.8.6"
           fi
           bash ubuntu/build-deb.sh
 

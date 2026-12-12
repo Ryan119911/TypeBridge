@@ -703,6 +703,16 @@ namespace TypeBridgeApp
         private int anchorY;
         // Replace only the native placement in queue-ordering replays.
         internal Func<int, int, bool> PlaceCapturedCursor = SetCursorPos;
+        internal readonly GameFocus GameFocus = new GameFocus();
+        private bool keyboardRemote;
+        internal bool KeyboardRemote
+        {
+            set
+            {
+                keyboardRemote = value;
+                GameFocus.Update(Active && keyboardRemote, anchorX, anchorY);
+            }
+        }
         private bool discardPreCaptureMotion;
         private int captureStartedTick;
         private int pendingDx;
@@ -899,6 +909,7 @@ namespace TypeBridgeApp
         private void UpdateTimer()
         {
             bool shouldRun = Active;
+            GameFocus.Update(shouldRun && keyboardRemote, anchorX, anchorY);
             if (shouldRun == flushTimer.Enabled)
                 return;
             if (shouldRun)
