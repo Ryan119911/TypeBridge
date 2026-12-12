@@ -36,6 +36,7 @@ namespace TypeBridgeApp
         {
             if (Environment.GetEnvironmentVariable("TYPEBRIDGE_TEST_DESKTOP") != "1")
                 throw new InvalidOperationException("Use the private desktop runner");
+            ClipboardBusyChecks.Run();
             using (GlobalMouseHook hook = new GlobalMouseHook())
             {
                 int takeovers = 0;

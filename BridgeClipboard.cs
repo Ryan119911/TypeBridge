@@ -31,20 +31,9 @@ namespace TypeBridgeApp
             if (seq == lastClipboardSeq)
                 return;
 
-            string text = string.Empty;
-            byte[] image = null;
-            try
-            {
-                // 图文一起同步：浏览器"复制图片"、Excel 复制区域都是位图 + 文本，
-                // 只发其中一种，另一端就粘不出用户真正想要的东西。
-                if (Clipboard.ContainsText())
-                    text = Clipboard.GetText();
-                image = ClipboardImageToPng();
-            }
-            catch
-            {
-                return;
-            }
+            string text;
+            byte[] image;
+            if (!TryReadClipboard(out text, out image)) return;
             // 读取失败时保留旧序号，下次轮询重试。远端写入在成功时记录其序号，
             // 不再无条件跳过“下一次变化”，避免把用户刚复制的新内容当成回声。
             if (seq != GetClipboardSequenceNumber()) return;
@@ -75,12 +64,46 @@ namespace TypeBridgeApp
             SendLine("C " + json.Serialize(text));
         }
 
+        [DllImport("ole32.dll", PreserveSig = true)]
+        private static extern int OleGetClipboard(out System.Runtime.InteropServices.ComTypes.IDataObject data);
+
+        // WinForms Clipboard.GetDataObject retries a busy clipboard for ~1s.
+        // This STA also runs the input hooks. Let the next timer tick retry.
+        internal static bool TryReadClipboard(out string text, out byte[] image)
+        {
+            text = string.Empty;
+            image = null;
+            try
+            {
+                Application.OleRequired();
+                System.Runtime.InteropServices.ComTypes.IDataObject source;
+                if (OleGetClipboard(out source) != 0) return false;
+                if (source != null) ReadClipboardData(source, out text, out image);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        internal static void ReadClipboardData(System.Runtime.InteropServices.ComTypes.IDataObject source,
+            out string text, out byte[] image)
+        {
+            // Use the same snapshot for text and images (e.g. Excel cells).
+            IDataObject data = source as IDataObject ?? new DataObject(source);
+            text = data.GetDataPresent(DataFormats.UnicodeText, false)
+                ? data.GetData(DataFormats.UnicodeText, false) as string ?? string.Empty : string.Empty;
+            image = ClipboardImageToPng(data);
+        }
+
         /// <summary>优先取 CF_DIB/位图；有些程序只往剪贴板放注册格式 PNG。</summary>
-        private static byte[] ClipboardImageToPng()
+        private static byte[] ClipboardImageToPng(IDataObject data)
         {
             try
             {
-                using (Image image = Clipboard.GetImage())
+                using (Image image = data.GetDataPresent(DataFormats.Bitmap, true)
+                    ? data.GetData(DataFormats.Bitmap, true) as Image : null)
                 {
                     if (image != null)
                     {
@@ -98,13 +121,13 @@ namespace TypeBridgeApp
 
             try
             {
-                IDataObject data = Clipboard.GetDataObject();
-                if (data != null && data.GetDataPresent("PNG"))
+                if (data.GetDataPresent("PNG"))
                 {
-                    MemoryStream stream = data.GetData("PNG") as MemoryStream;
+                    object value = data.GetData("PNG");
+                    MemoryStream stream = value as MemoryStream;
                     if (stream != null)
                         return stream.ToArray();
-                    byte[] raw = data.GetData("PNG") as byte[];
+                    byte[] raw = value as byte[];
                     if (raw != null)
                         return raw;
                 }

@@ -44,7 +44,7 @@ jobs:
         shell: pwsh
         run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --diagnostics-runtime
 
-      - name: 验证远程鼠标移动与本机接管
+      - name: 验证剪贴板占用、图文读取与本机接管
         shell: pwsh
         run: ./tests/Run-DesktopChecks.ps1 -Executable ./TypeBridge.Tests.exe -Argument --clipboard-sync
 
@@ -84,7 +84,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             export VERSION="${GITHUB_REF_NAME#v}"
           else
-            export VERSION="3.8.6"
+            export VERSION="3.8.7"
           fi
           bash ubuntu/build-deb.sh
 

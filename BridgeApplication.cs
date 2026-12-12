@@ -218,24 +218,12 @@ namespace TypeBridgeApp
             clipboardTimer.Interval = 600;
             clipboardTimer.Tick += delegate { PollClipboard(); };
             // 启动时把现有剪贴板当作基线，否则一连上就会把旧内容推给 Ubuntu
-            try
-            {
-                if (Clipboard.ContainsText())
-                {
-                    lastLocalClip = Clipboard.GetText();
-                }
-                else
-                {
-                    lastLocalClip = string.Empty;
-                    byte[] baseline = ClipboardImageToPng();
-                    if (baseline != null)
-                        lastLocalImageKey = ImageKey(baseline, string.Empty);
-                }
-            }
-            catch
-            {
-                lastLocalClip = string.Empty;
-            }
+            // Remember the startup sequence even when locked. Never forward
+            // pre-existing clipboard contents merely because the lock cleared.
+            lastClipboardSeq = GetClipboardSequenceNumber();
+            byte[] baseline;
+            if (TryReadClipboard(out lastLocalClip, out baseline) && baseline != null)
+                lastLocalImageKey = ImageKey(baseline, lastLocalClip);
             clipboardTimer.Start();
 
             ApplyHotkeys();
