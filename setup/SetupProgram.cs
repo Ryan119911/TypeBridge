@@ -54,6 +54,7 @@ namespace TypeBridgeApp
 
                 // 升级时沿用现有选项，别把用户关掉的桌面图标/自启又打开
                 bool autoStart = true;
+                bool autoStartAsAdmin = false;
                 bool desktop = true;
                 if (installed)
                 {
@@ -62,10 +63,11 @@ namespace TypeBridgeApp
                     IntegrationState state = WindowsInstall.ReadState(
                         Path.Combine(installedDir, WindowsInstall.ExecutableName), existing);
                     autoStart = state.AutoStart;
+                    autoStartAsAdmin = state.AutoStartAsAdmin;
                     desktop = state.DesktopShortcut;
                 }
 
-                WpfInstallWindow window = new WpfInstallWindow(payload, suggested, autoStart, desktop);
+                WpfInstallWindow window = new WpfInstallWindow(payload, suggested, autoStart, autoStartAsAdmin, desktop);
                 if (window.ShowDialog() != true)
                     return;
 

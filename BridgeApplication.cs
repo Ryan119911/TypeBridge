@@ -83,6 +83,8 @@ namespace TypeBridgeApp
         private uint lastClipboardSeq;
         private bool configLoaded;
         private bool settingsOpen;
+        private bool trayClickOpensSettings;
+        private WpfSettingsWindow activeSettingsWindow;
         private bool disposed;
         // 同名文件并发上传要串行，避免两条连接共写一个 .part
         private readonly Dictionary<string, object> uploadGates = new Dictionary<string, object>();
@@ -189,6 +191,10 @@ namespace TypeBridgeApp
             dropPadItem.Click += delegate { ToggleDropPad(); };
             exitItem.Text = "退出 TypeBridge";
             exitItem.Click += delegate { ExitThread(); };
+            trayMenu.Renderer = new ModernMenuRenderer();
+            trayMenu.ShowImageMargin = false;
+            trayMenu.Font = new Font("Microsoft YaHei UI", 9.5F);
+            trayMenu.Padding = new Padding(2, 6, 2, 6);
             trayMenu.Items.Add(toggleItem);
             trayMenu.Items.Add(mouseToggleItem);
             trayMenu.Items.Add(new ToolStripSeparator());
@@ -201,12 +207,26 @@ namespace TypeBridgeApp
             trayMenu.Items.Add(integrationSeparator);
             trayMenu.Items.Add(uninstallItem);
             trayMenu.Items.Add(exitItem);
+            foreach (ToolStripItem menuItem in trayMenu.Items)
+            {
+                if (!(menuItem is ToolStripSeparator))
+                    menuItem.Padding = new Padding(12, 6, 12, 6);
+            }
             trayMenu.Opening += delegate { RefreshIntegrationMenu(); };
             RefreshIntegrationMenu();
 
             tray.ContextMenuStrip = trayMenu;
             tray.Icon = appIcon;
-            tray.DoubleClick += delegate { ToggleKeyboardMode(); };
+            tray.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left && trayClickOpensSettings)
+                    ShowSettings(false);
+            };
+            tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left && !trayClickOpensSettings)
+                    ToggleKeyboardMode();
+            };
             tray.Visible = true;
 
             connectionTimer.Interval = 1000;
@@ -444,6 +464,8 @@ namespace TypeBridgeApp
                         remoteDir = value.Trim();
                     if (key == "reverse_enable")
                         reverseEnable = ParseBool(value, reverseEnable);
+                    if (key == "tray_click_action")
+                        trayClickOpensSettings = string.Equals(value.Trim(), "settings", StringComparison.OrdinalIgnoreCase);
                 }
             }
             catch
@@ -471,7 +493,25 @@ namespace TypeBridgeApp
         private void ShowSettings(bool firstRun)
         {
             if (settingsOpen)
+            {
+                if (activeSettingsWindow != null)
+                {
+                    try
+                    {
+                        activeSettingsWindow.Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            if (activeSettingsWindow != null)
+                            {
+                                if (activeSettingsWindow.WindowState == System.Windows.WindowState.Minimized)
+                                    activeSettingsWindow.WindowState = System.Windows.WindowState.Normal;
+                                activeSettingsWindow.Activate();
+                            }
+                        }));
+                    }
+                    catch { }
+                }
                 return;
+            }
             // 设置窗口要用本机键盘，先把反向接管收回来（对端会跟着放开抓取）
             EndRemoteDrive("打开设置", true);
             settingsOpen = true;
@@ -500,7 +540,8 @@ namespace TypeBridgeApp
                 WpfSettingsWindow form = new WpfSettingsWindow(
                     ip, port, keyboardHotkey, mouseHotkey, linkMouse, edgeSwitch, switchEdge,
                     recvDir, remoteDir, firstRun, layoutOffset, reverseEnable, integration,
-                    remotePosition, remoteWidth, remoteHeight);
+                    remotePosition, remoteWidth, remoteHeight, trayClickOpensSettings);
+                activeSettingsWindow = form;
                 form.ConnectionStatus = ConnectionSummary;
                 form.DiagnosticSnapshot = DiagnosticSnapshot;
                 {
@@ -520,6 +561,7 @@ namespace TypeBridgeApp
                     recvDir = form.RecvDir ?? string.Empty;
                     remoteDir = form.RemoteDir ?? string.Empty;
                     reverseEnable = form.ReverseEnable;
+                    trayClickOpensSettings = form.TrayClickOpensSettings;
                     mouseHook.SwitchEdge = switchEdge;
                     RefreshScreenLayout();
 
@@ -552,6 +594,7 @@ namespace TypeBridgeApp
                     mouseHook.Watching = false;
                 }
                 UpdateStatus();
+                activeSettingsWindow = null;
                 settingsOpen = false;
             }
         }
@@ -580,6 +623,7 @@ namespace TypeBridgeApp
                         "recv_dir=" + recvDir,
                         "remote_dir=" + remoteDir,
                         "reverse_enable=" + (reverseEnable ? "1" : "0"),
+                        "tray_click_action=" + (trayClickOpensSettings ? "settings" : "toggle"),
                         "mouse_hz=" + mouseHz
                     },
                     new UTF8Encoding(false));

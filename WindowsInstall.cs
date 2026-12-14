@@ -1,8 +1,11 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 
@@ -19,6 +22,7 @@ namespace TypeBridgeApp
         internal string RunKeyPath;
         internal string UninstallKeyPath;
         internal string ValueName;
+        internal string AdminTaskName;
 
         internal string ExecutablePath
         {
@@ -40,6 +44,7 @@ namespace TypeBridgeApp
     internal sealed class IntegrationState
     {
         internal bool AutoStart;
+        internal bool AutoStartAsAdmin;
         internal bool StartMenuShortcut;
         internal bool DesktopShortcut;
         internal bool Installed;
@@ -57,6 +62,7 @@ namespace TypeBridgeApp
         internal const string ExecutableName = "TypeBridge.exe";
         /// <summary>开机自启时带上这个参数：程序照常连接，但不弹"已启动"提示。</summary>
         internal const string AutoStartArgument = "--autostart";
+        internal const string DefaultAdminTaskName = "TypeBridgeAutoStart";
         internal const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         internal const string UninstallKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\TypeBridge";
 
@@ -109,6 +115,7 @@ namespace TypeBridgeApp
             layout.RunKeyPath = RunKeyPath;
             layout.UninstallKeyPath = UninstallKeyPath;
             layout.ValueName = AppName;
+            layout.AdminTaskName = DefaultAdminTaskName;
             return layout;
         }
 
@@ -227,6 +234,302 @@ namespace TypeBridgeApp
             }
         }
 
+        // ---------- 管理员计划任务开机自启 ----------
+
+        internal delegate string TaskQueryDelegate(string taskName);
+        internal delegate bool TaskCreateDelegate(string taskName, string xml, out string error);
+        internal delegate bool TaskDeleteDelegate(string taskName, out string error);
+
+        internal static TaskQueryDelegate QueryTaskXml = DefaultQueryTaskXml;
+        internal static TaskCreateDelegate CreateTaskFromXml = DefaultCreateTaskFromXml;
+        internal static TaskDeleteDelegate DeleteTask = DefaultDeleteTask;
+
+        internal static bool IsProcessElevated()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                    return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string CurrentUserId()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    if (identity != null && !string.IsNullOrEmpty(identity.Name))
+                        return identity.Name;
+                }
+            }
+            catch { }
+            return Environment.UserDomainName + "\\" + Environment.UserName;
+        }
+
+        internal static string BuildAdminTaskXml(string exePath, string userId)
+        {
+            string safeUser = SecurityElement.Escape(string.IsNullOrEmpty(userId) ? CurrentUserId() : userId);
+            string safeExe = SecurityElement.Escape(exePath ?? string.Empty);
+            string safeArgs = SecurityElement.Escape(AutoStartArgument);
+            string workDir = string.Empty;
+            try
+            {
+                if (!string.IsNullOrEmpty(exePath))
+                    workDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+            }
+            catch { }
+            string safeWorkDir = SecurityElement.Escape(workDir);
+
+            StringBuilder xml = new StringBuilder();
+            xml.Append("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n");
+            xml.Append("<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n");
+            xml.Append("  <Triggers>\r\n");
+            xml.Append("    <LogonTrigger>\r\n");
+            xml.Append("      <Enabled>true</Enabled>\r\n");
+            xml.Append("      <UserId>").Append(safeUser).Append("</UserId>\r\n");
+            xml.Append("    </LogonTrigger>\r\n");
+            xml.Append("  </Triggers>\r\n");
+            xml.Append("  <Principals>\r\n");
+            xml.Append("    <Principal id=\"Author\">\r\n");
+            xml.Append("      <UserId>").Append(safeUser).Append("</UserId>\r\n");
+            xml.Append("      <LogonType>InteractiveToken</LogonType>\r\n");
+            xml.Append("      <RunLevel>HighestAvailable</RunLevel>\r\n");
+            xml.Append("    </Principal>\r\n");
+            xml.Append("  </Principals>\r\n");
+            xml.Append("  <Settings>\r\n");
+            xml.Append("    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n");
+            xml.Append("    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n");
+            xml.Append("    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n");
+            xml.Append("    <AllowHardTerminate>true</AllowHardTerminate>\r\n");
+            xml.Append("    <StartWhenAvailable>true</StartWhenAvailable>\r\n");
+            xml.Append("    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n");
+            xml.Append("    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n");
+            xml.Append("    <Enabled>true</Enabled>\r\n");
+            xml.Append("    <Hidden>false</Hidden>\r\n");
+            xml.Append("    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n");
+            xml.Append("  </Settings>\r\n");
+            xml.Append("  <Actions Context=\"Author\">\r\n");
+            xml.Append("    <Exec>\r\n");
+            xml.Append("      <Command>").Append(safeExe).Append("</Command>\r\n");
+            xml.Append("      <Arguments>").Append(safeArgs).Append("</Arguments>\r\n");
+            if (safeWorkDir.Length > 0)
+                xml.Append("      <WorkingDirectory>").Append(safeWorkDir).Append("</WorkingDirectory>\r\n");
+            xml.Append("    </Exec>\r\n");
+            xml.Append("  </Actions>\r\n");
+            xml.Append("</Task>\r\n");
+            return xml.ToString();
+        }
+
+        internal static string ParseTaskExecutable(string xml)
+        {
+            if (string.IsNullOrEmpty(xml))
+                return string.Empty;
+            int open = xml.IndexOf("<Command>", StringComparison.OrdinalIgnoreCase);
+            if (open < 0)
+                return string.Empty;
+            int start = open + "<Command>".Length;
+            int close = xml.IndexOf("</Command>", start, StringComparison.OrdinalIgnoreCase);
+            if (close < 0)
+                return string.Empty;
+            string raw = xml.Substring(start, close - start).Trim();
+            raw = raw.Replace("&quot;", "\"").Replace("&apos;", "'")
+                .Replace("&lt;", "<").Replace("&gt;", ">").Replace("&amp;", "&");
+            if (raw.Length >= 2 && raw[0] == '"' && raw[raw.Length - 1] == '"')
+                raw = raw.Substring(1, raw.Length - 2);
+            return raw.Trim();
+        }
+
+        private static string DefaultQueryTaskXml(string taskName)
+        {
+            if (string.IsNullOrEmpty(taskName))
+                return null;
+            try
+            {
+                ProcessStartInfo info = new ProcessStartInfo("schtasks.exe",
+                    "/Query /TN " + Quote(taskName) + " /XML");
+                info.UseShellExecute = false;
+                info.RedirectStandardOutput = true;
+                info.RedirectStandardError = true;
+                info.CreateNoWindow = true;
+                using (Process process = Process.Start(info))
+                {
+                    if (process == null)
+                        return null;
+                    string stdout = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit(8000);
+                    return process.ExitCode == 0 ? stdout : null;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool RunSchtasksElevated(string arguments, string cancelMessage, out string error)
+        {
+            error = null;
+            try
+            {
+                if (IsProcessElevated())
+                {
+                    ProcessStartInfo direct = new ProcessStartInfo("schtasks.exe", arguments);
+                    direct.UseShellExecute = false;
+                    direct.RedirectStandardOutput = true;
+                    direct.RedirectStandardError = true;
+                    direct.CreateNoWindow = true;
+                    using (Process process = Process.Start(direct))
+                    {
+                        if (process == null)
+                        {
+                            error = "无法启动 schtasks.exe";
+                            return false;
+                        }
+                        string stdout = process.StandardOutput.ReadToEnd();
+                        string stderr = process.StandardError.ReadToEnd();
+                        if (!process.WaitForExit(15000))
+                        {
+                            error = "计划任务操作超时";
+                            return false;
+                        }
+                        if (process.ExitCode != 0)
+                        {
+                            string detail = !string.IsNullOrEmpty(stderr) ? stderr.Trim() : stdout.Trim();
+                            error = string.IsNullOrEmpty(detail) ? "计划任务操作失败（退出码 " + process.ExitCode + "）" : detail;
+                            return false;
+                        }
+                        return true;
+                    }
+                }
+
+                ProcessStartInfo elevated = new ProcessStartInfo("schtasks.exe", arguments);
+                elevated.UseShellExecute = true;
+                elevated.Verb = "runas";
+                elevated.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process process = Process.Start(elevated))
+                {
+                    if (process == null)
+                    {
+                        error = "无法启动管理员授权进程";
+                        return false;
+                    }
+                    if (!process.WaitForExit(15000))
+                    {
+                        error = "计划任务操作超时";
+                        return false;
+                    }
+                    if (process.ExitCode != 0)
+                    {
+                        error = "计划任务操作失败（退出码 " + process.ExitCode + "）";
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                error = ex.NativeErrorCode == 1223 ? cancelMessage : ex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        private static bool DefaultCreateTaskFromXml(string taskName, string xml, out string error)
+        {
+            error = null;
+            string tempXml = Path.Combine(Path.GetTempPath(),
+                "typebridge-task-" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                File.WriteAllText(tempXml, xml, new UnicodeEncoding(false, true));
+                string args = "/Create /TN " + Quote(taskName) + " /XML " + Quote(tempXml) + " /F";
+                return RunSchtasksElevated(args, "已取消管理员授权，未能开启管理员开机自启", out error);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(tempXml)) File.Delete(tempXml); }
+                catch { }
+            }
+        }
+
+        private static bool DefaultDeleteTask(string taskName, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(taskName))
+                return true;
+            if (string.IsNullOrEmpty(QueryTaskXml(taskName)))
+                return true;
+            string args = "/Delete /TN " + Quote(taskName) + " /F";
+            return RunSchtasksElevated(args, "已取消管理员授权，未能删除管理员开机自启任务", out error);
+        }
+
+        internal static bool IsAdminAutoStartFor(string exePath, string taskName)
+        {
+            if (string.IsNullOrEmpty(taskName) || QueryTaskXml == null)
+                return false;
+            string xml = QueryTaskXml(taskName);
+            if (string.IsNullOrEmpty(xml))
+                return false;
+            string parsed = ParseTaskExecutable(xml);
+            return !string.IsNullOrEmpty(parsed) && PathsEqual(parsed, exePath);
+        }
+
+        internal static bool SetAutoStartMode(string exePath, bool autoStart, bool autoStartAsAdmin,
+            InstallLayout layout, out string error)
+        {
+            error = null;
+            if (!autoStart)
+            {
+                if (!SetAutoStart(exePath, false, layout.RunKeyPath, layout.ValueName, out error))
+                    return false;
+                if (!string.IsNullOrEmpty(layout.AdminTaskName) && DeleteTask != null)
+                {
+                    if (!DeleteTask(layout.AdminTaskName, out error))
+                        return false;
+                }
+                return true;
+            }
+
+            if (autoStartAsAdmin)
+            {
+                if (string.IsNullOrEmpty(layout.AdminTaskName) || CreateTaskFromXml == null)
+                {
+                    error = "未配置管理员计划任务";
+                    return false;
+                }
+                string xml = BuildAdminTaskXml(exePath, CurrentUserId());
+                if (!CreateTaskFromXml(layout.AdminTaskName, xml, out error))
+                    return false;
+                // 清理普通 Run 启动项，避免重复拉起
+                if (!SetAutoStart(exePath, false, layout.RunKeyPath, layout.ValueName, out error))
+                    return false;
+                return true;
+            }
+
+            if (!SetAutoStart(exePath, true, layout.RunKeyPath, layout.ValueName, out error))
+                return false;
+            if (!string.IsNullOrEmpty(layout.AdminTaskName) && DeleteTask != null)
+            {
+                if (!DeleteTask(layout.AdminTaskName, out error))
+                    return false;
+            }
+            return true;
+        }
+
         // ---------- 快捷方式 ----------
 
         internal static bool CreateShortcut(string shortcutPath, string targetPath, string arguments,
@@ -317,7 +620,8 @@ namespace TypeBridgeApp
             IntegrationState state = new IntegrationState();
             state.ExecutablePath = exePath;
             state.InstallDirectory = layout.InstallDir;
-            state.AutoStart = IsAutoStartFor(exePath, layout.RunKeyPath, layout.ValueName);
+            state.AutoStartAsAdmin = IsAdminAutoStartFor(exePath, layout.AdminTaskName);
+            state.AutoStart = state.AutoStartAsAdmin || IsAutoStartFor(exePath, layout.RunKeyPath, layout.ValueName);
             state.StartMenuShortcut = File.Exists(layout.StartMenuShortcut);
             state.DesktopShortcut = File.Exists(layout.DesktopShortcut);
             state.Installed = IsInstalledAt(exePath, layout);
@@ -370,12 +674,18 @@ namespace TypeBridgeApp
             }
         }
 
-        // ---------- 设置页的三项开关 ----------
+        // ---------- 设置页开关 ----------
 
         internal static bool ApplySettings(string exePath, bool autoStart, bool startMenuShortcut,
             bool desktopShortcut, InstallLayout layout, out string error)
         {
-            if (!SetAutoStart(exePath, autoStart, layout.RunKeyPath, layout.ValueName, out error))
+            return ApplySettings(exePath, autoStart, false, startMenuShortcut, desktopShortcut, layout, out error);
+        }
+
+        internal static bool ApplySettings(string exePath, bool autoStart, bool autoStartAsAdmin,
+            bool startMenuShortcut, bool desktopShortcut, InstallLayout layout, out string error)
+        {
+            if (!SetAutoStartMode(exePath, autoStart, autoStartAsAdmin, layout, out error))
                 return false;
 
             if (startMenuShortcut)
@@ -412,6 +722,12 @@ namespace TypeBridgeApp
         /// </summary>
         internal static bool Install(string sourceExe, InstallLayout layout, bool autoStart,
             bool desktopShortcut, out string installedExe, out string error)
+        {
+            return Install(sourceExe, layout, autoStart, false, desktopShortcut, out installedExe, out error);
+        }
+
+        internal static bool Install(string sourceExe, InstallLayout layout, bool autoStart,
+            bool autoStartAsAdmin, bool desktopShortcut, out string installedExe, out string error)
         {
             installedExe = layout.ExecutablePath;
             error = null;
@@ -462,7 +778,7 @@ namespace TypeBridgeApp
                     return false;
             }
 
-            if (!SetAutoStart(layout.ExecutablePath, autoStart, layout.RunKeyPath, layout.ValueName, out error))
+            if (!SetAutoStartMode(layout.ExecutablePath, autoStart, autoStartAsAdmin, layout, out error))
                 return false;
 
             return WriteUninstallEntry(layout, out error);
@@ -605,6 +921,14 @@ namespace TypeBridgeApp
             {
                 ok = false;
                 firstError = stepError;
+            }
+            if (!string.IsNullOrEmpty(layout.AdminTaskName)
+                && IsAdminAutoStartFor(layout.ExecutablePath, layout.AdminTaskName)
+                && DeleteTask != null
+                && !DeleteTask(layout.AdminTaskName, out stepError))
+            {
+                ok = false;
+                if (firstError == null) firstError = stepError;
             }
             if (!DeleteShortcut(layout.StartMenuShortcut, out stepError))
             {

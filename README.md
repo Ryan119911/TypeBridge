@@ -11,7 +11,7 @@ TypeBridge 让 Windows 上的输入直接进入 Ubuntu 当前窗口：键盘、�
 [![Build TypeBridge](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml/badge.svg)](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/Ryan119911/TypeBridge)](https://github.com/Ryan119911/TypeBridge/releases)
 
-**推荐下载 [3.8.7 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.8.7)**。本版修复 Windows 剪贴板被占用时键鼠和切屏可能卡顿约一秒的问题，保留 3.8.6 针对《金铲铲之战》PC 版的滚轮隔离。[查看完整更新说明](docs/releases/v3.8.7.md)。
+**推荐下载 [3.9.0 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.9.0)**。本版全面重构 Windows / Ubuntu 双端现代 Fluent 界面（自适应系统深浅色），在屏幕排列中引入 Windows / Ubuntu 系统标志，并新增**以管理员权限开机自启**与**单击托盘打开设置**选项。[查看完整更新说明](docs/releases/v3.9.0.md)。
 
 ## 适合谁用
 
@@ -104,10 +104,10 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 ### 下载
 
-- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.7/TypeBridgeSetup.exe)（自动注册开始菜单）
-- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.7/TypeBridge.exe)（单文件直接运行）
-- **Ubuntu 推荐 DEB**：[typebridge_3.8.7_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.7/typebridge_3.8.7_all.deb)
-- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.8.7/SHA256SUMS.txt)
+- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/TypeBridgeSetup.exe)（自动注册开始菜单）
+- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/TypeBridge.exe)（单文件直接运行）
+- **Ubuntu 推荐 DEB**：[typebridge_3.9.0_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/typebridge_3.9.0_all.deb)
+- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/SHA256SUMS.txt)
 - 最新版本：<https://github.com/Ryan119911/TypeBridge/releases/latest>
 
 每台 Windows 都只连接**你自己填写的 Ubuntu**，项目没有中央服务器。
@@ -128,7 +128,7 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 如果日志出现 `AyatanaAppIndicator3 不可用`、`AppIndicator3 不可用`，原因是 `Namespace … not available`，随后显示 `回退到 Gtk.StatusIcon`，说明缺少可选的托盘库，程序已尝试兼容回退。服务仍为 `active (running)` 且能正常连接时，这些缺库提示不表示键鼠转发或安装失败；回退路径可能伴随 GTK 弃用警告。能否看到图标还取决于桌面是否提供托盘支持。
 
-DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.8.7_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
+DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.9.0_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
 
 ```bash
 sudo apt install gir1.2-ayatanaappindicator3-0.1
@@ -237,7 +237,7 @@ Ubuntu 端配置在 `~/.config/typebridge/config.json`：
 
 重装或升级会覆盖程序文件，但**保留安装目录里已有的 `typebridge.ini`**，地址和快捷键不会丢。安装包旁边如果放了 `typebridge.ini`，首次安装会一并复制过去，适合批量部署。
 
-装好之后，设置页最下面的「开机与快捷方式」卡片可以随时开关开机自启、桌面快捷方式和开始菜单快捷方式。免安装运行时这张卡片管理的是当前 exe 的集成状态；想要固定位置和开始菜单，用安装版。
+装好之后，设置页最下面的「托盘与系统集成」卡片可以随时切换点击托盘图标行为（双击切换键鼠 / 单击打开设置），以及开关开机自启、管理员权限开机自启（免 UAC 弹窗）、桌面快捷方式和开始菜单快捷方式。免安装运行时这张卡片管理的是当前 exe 的集成状态；想要固定位置和开始菜单，用安装版。
 
 卸载：托盘右键 →「卸载 TypeBridge...」，或 Windows「设置 → 应用 → 已安装的应用」里找到 TypeBridge。卸载会删除开始菜单/桌面快捷方式、开机启动项，以及安装目录中的程序文件。
 
@@ -326,6 +326,7 @@ Windows 端配置在 EXE 同目录的 `typebridge.ini`，设置窗口保存时�
 | `recv_dir` | 空 | Windows 接收目录，空表示 `下载\typebridge` |
 | `remote_dir` | 空 | Ubuntu 接收目录，空表示 Ubuntu 桌面 |
 | `reverse_enable` | `1` | `1` 允许 Ubuntu 反向控制本机；`0` 一律拒绝它的接管请求 |
+| `tray_click_action` | `toggle` | 点击托盘图标行为：`toggle` 双击切换键鼠，`settings` 单击打开设置 |
 | `mouse_hz` | `250` | 鼠标移动上报频率（50–1000）。手写项：改完不要再在设置里点保存 |
 
 **快捷键怎么设**：在设置里点输入框、直接按下想要的组合键即可，不需要记写法。必须带 Ctrl / Alt / Shift 之一；想用一个不会和任何软件冲突的整键，可以单独用 `ScrollLock`、`Pause` 或 `Menu`（在设置里按对应键即可）。

@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace TypeBridgeApp
 {
@@ -42,6 +43,7 @@ namespace TypeBridgeApp
         private readonly Label titleLabel = new Label();
         private readonly Label messageLabel = new Label();
         private readonly Timer hideTimer = new Timer();
+        private bool roundedByDwm;
 
         internal ToastForm()
         {
@@ -49,23 +51,28 @@ namespace TypeBridgeApp
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(UiScale.S(380), UiScale.S(84));
-            BackColor = Color.FromArgb(30, 30, 30);
-            Opacity = 0.96;
+            ClientSize = new Size(UiScale.S(376), UiScale.S(80));
+            BackColor = Color.FromArgb(20, 25, 35);
+            Opacity = 0.97;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
             titleLabel.AutoSize = false;
-            titleLabel.SetBounds(UiScale.S(16), UiScale.S(10), UiScale.S(348), UiScale.S(20));
-            titleLabel.ForeColor = Color.Silver;
-            titleLabel.Font = new Font("Microsoft YaHei", 9F);
+            titleLabel.SetBounds(UiScale.S(22), UiScale.S(12), UiScale.S(338), UiScale.S(18));
+            titleLabel.BackColor = Color.Transparent;
+            titleLabel.ForeColor = Color.FromArgb(148, 163, 184);
+            titleLabel.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Regular);
             titleLabel.Text = "TypeBridge";
 
             messageLabel.AutoSize = false;
-            messageLabel.SetBounds(UiScale.S(16), UiScale.S(32), UiScale.S(348), UiScale.S(38));
-            messageLabel.ForeColor = Color.White;
-            messageLabel.Font = new Font("Microsoft YaHei", 11F, FontStyle.Bold);
+            messageLabel.SetBounds(UiScale.S(22), UiScale.S(33), UiScale.S(338), UiScale.S(34));
+            messageLabel.BackColor = Color.Transparent;
+            messageLabel.ForeColor = Color.FromArgb(241, 245, 249);
+            messageLabel.Font = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
             messageLabel.AutoEllipsis = true;
 
-            hideTimer.Interval = 1400;
+            hideTimer.Interval = 1500;
             hideTimer.Tick += delegate
             {
                 hideTimer.Stop();
@@ -74,6 +81,45 @@ namespace TypeBridgeApp
 
             Controls.Add(titleLabel);
             Controls.Add(messageLabel);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            roundedByDwm = Glass.TryEnableRoundedCorners(Handle);
+            if (!roundedByDwm)
+            {
+                using (GraphicsPath shape = Glass.Rounded(new Rectangle(0, 0, Width, Height), UiScale.S(12)))
+                    Region = new Region(shape);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // 外框高光描边
+            Rectangle borderRect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (Pen pen = new Pen(Color.FromArgb(42, 53, 72), 1f))
+            {
+                if (roundedByDwm)
+                    g.DrawRectangle(pen, borderRect);
+                else
+                {
+                    using (GraphicsPath path = Glass.Rounded(borderRect, UiScale.S(12)))
+                        g.DrawPath(pen, path);
+                }
+            }
+
+            // 左侧钴蓝指示条
+            Rectangle accent = new Rectangle(UiScale.S(10), UiScale.S(14), UiScale.S(4), Height - UiScale.S(28));
+            using (GraphicsPath bar = Glass.Rounded(accent, UiScale.S(2)))
+            using (Brush brush = new SolidBrush(Color.FromArgb(59, 130, 246)))
+            {
+                g.FillPath(brush, bar);
+            }
         }
 
         protected override bool ShowWithoutActivation
@@ -121,10 +167,6 @@ namespace TypeBridgeApp
         }
     }
 
-    /// <summary>
-    /// 屏幕排列控件：中间是本机，点击上下左右把 Ubuntu 摆到那一侧，
-    /// 直观对应"第二台显示器放在哪边"。
-    /// </summary>
     internal static class Glass
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -147,8 +189,25 @@ namespace TypeBridgeApp
         [DllImport("user32.dll")]
         private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
-        internal static readonly Color WindowColor = Color.FromArgb(242, 245, 251);
-        internal static readonly Color CardColor = Color.FromArgb(251, 252, 255);
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        internal static readonly Color WindowColor = Color.FromArgb(244, 246, 250);
+        internal static readonly Color CardColor = Color.FromArgb(255, 255, 255);
+
+        internal static bool TryEnableRoundedCorners(IntPtr handle)
+        {
+            if (handle == IntPtr.Zero) return false;
+            try
+            {
+                int round = 2; // DWMWCP_ROUND
+                return DwmSetWindowAttribute(handle, 33, ref round, sizeof(int)) == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         internal static GraphicsPath Rounded(Rectangle bounds, int radius)
         {
@@ -175,7 +234,6 @@ namespace TypeBridgeApp
             {
                 AccentPolicy policy = new AccentPolicy();
                 policy.AccentState = 4;   // ACCENT_ENABLE_ACRYLICBLURBEHIND
-                // GradientColor 是 0xAABBGGRR
                 policy.GradientColor = (tint.A << 24) | (tint.B << 16) | (tint.G << 8) | tint.R;
 
                 int size = Marshal.SizeOf(policy);
@@ -221,7 +279,6 @@ namespace TypeBridgeApp
                 }
             }
 
-            // 顶部高光
             Rectangle gloss = new Rectangle(bounds.X, bounds.Y, bounds.Width, bounds.Height / 3);
             using (LinearGradientBrush shine = new LinearGradientBrush(
                 new Rectangle(gloss.X, gloss.Y - 1, gloss.Width, gloss.Height + 1),
@@ -242,13 +299,9 @@ namespace TypeBridgeApp
                 using (GraphicsPath path = Rounded(well, 8))
                 {
                     using (Brush fill = new SolidBrush(Color.FromArgb(238, 255, 255, 255)))
-                    {
                         g.FillPath(fill, path);
-                    }
                     using (Pen pen = new Pen(Color.FromArgb(120, 255, 255, 255), 1f))
-                    {
                         g.DrawPath(pen, path);
-                    }
                 }
             }
         }
@@ -263,16 +316,115 @@ namespace TypeBridgeApp
                     g.FillPath(fill, path);
                 }
                 using (Pen pen = new Pen(border, 1f))
-                {
                     g.DrawPath(pen, path);
+            }
+        }
+    }
+
+    /// <summary>现代托盘右键菜单渲染器：圆角选中胶囊、自适应系统明暗主题、无旧式渐变边框。</summary>
+    internal sealed class ModernMenuRenderer : ToolStripProfessionalRenderer
+    {
+        private readonly bool dark;
+        private readonly Color menuBg;
+        private readonly Color menuBorder;
+        private readonly Color itemHoverBg;
+        private readonly Color itemInk;
+        private readonly Color itemDisabledInk;
+        private readonly Color separatorColor;
+        private readonly Color accentColor;
+
+        internal ModernMenuRenderer() : base(new FlatColorTable())
+        {
+            dark = IsSystemDark();
+            if (dark)
+            {
+                menuBg = Color.FromArgb(26, 34, 51);
+                menuBorder = Color.FromArgb(51, 65, 85);
+                itemHoverBg = Color.FromArgb(38, 52, 74);
+                itemInk = Color.FromArgb(241, 245, 249);
+                itemDisabledInk = Color.FromArgb(100, 116, 139);
+                separatorColor = Color.FromArgb(38, 50, 72);
+                accentColor = Color.FromArgb(59, 130, 246);
+            }
+            else
+            {
+                menuBg = Color.FromArgb(255, 255, 255);
+                menuBorder = Color.FromArgb(226, 232, 240);
+                itemHoverBg = Color.FromArgb(239, 246, 255);
+                itemInk = Color.FromArgb(15, 23, 42);
+                itemDisabledInk = Color.FromArgb(148, 163, 184);
+                separatorColor = Color.FromArgb(238, 242, 247);
+                accentColor = Color.FromArgb(37, 99, 235);
+            }
+        }
+
+        private static bool IsSystemDark()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", false))
+                {
+                    if (key == null) return false;
+                    object v = key.GetValue("AppsUseLightTheme");
+                    if (v is int) return ((int)v) == 0;
                 }
             }
+            catch { }
+            return false;
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using (Brush fill = new SolidBrush(menuBg))
+                e.Graphics.FillRectangle(fill, e.AffectedBounds);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            Rectangle rect = new Rectangle(0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
+            using (Pen pen = new Pen(menuBorder, 1f))
+                e.Graphics.DrawRectangle(pen, rect);
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle rect = new Rectangle(6, 1, e.Item.Width - 12, e.Item.Height - 2);
+            if (e.Item.Selected && e.Item.Enabled)
+            {
+                using (GraphicsPath path = Glass.Rounded(rect, 6))
+                using (Brush fill = new SolidBrush(itemHoverBg))
+                {
+                    e.Graphics.FillPath(fill, path);
+                }
+            }
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled
+                ? (e.Item.Selected ? (dark ? Color.White : accentColor) : itemInk)
+                : itemDisabledInk;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2;
+            using (Pen pen = new Pen(separatorColor, 1f))
+                e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+        }
+
+        private sealed class FlatColorTable : ProfessionalColorTable
+        {
+            public override Color MenuBorder { get { return Color.Transparent; } }
+            public override Color MenuItemBorder { get { return Color.Transparent; } }
         }
     }
 
     /// <summary>
     /// 传文件的进度窗口：文件名、百分比、速度、剩余时间，可取消。
-    /// 大文件不显示进度会让人以为卡死，这个窗口就是给"还在动"一个答案。
     /// </summary>
     internal sealed class TransferProgressForm : Form
     {
@@ -289,7 +441,7 @@ namespace TypeBridgeApp
         private long lastReportTick;
         private double lastRate;
         private bool finished;
-        // Finish 的延迟隐藏定时器要能被下一次传输取消
+        private bool roundedByDwm;
         private Timer hideTimer;
 
         internal TransferProgressForm()
@@ -298,36 +450,44 @@ namespace TypeBridgeApp
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(UiScale.S(400), UiScale.S(118));
-            BackColor = Color.FromArgb(30, 30, 30);
+            ClientSize = new Size(UiScale.S(408), UiScale.S(124));
+            BackColor = Color.FromArgb(20, 25, 35);
             Opacity = 0.97;
             DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
             titleLabel.AutoSize = false;
-            titleLabel.SetBounds(UiScale.S(16), UiScale.S(10), UiScale.S(300), UiScale.S(20));
-            titleLabel.ForeColor = Color.Silver;
-            titleLabel.Font = new Font("Microsoft YaHei", 9F);
+            titleLabel.SetBounds(UiScale.S(30), UiScale.S(12), UiScale.S(290), UiScale.S(18));
+            titleLabel.BackColor = Color.Transparent;
+            titleLabel.ForeColor = Color.FromArgb(148, 163, 184);
+            titleLabel.Font = new Font("Microsoft YaHei UI", 8.5F);
             titleLabel.Text = "发送到 Ubuntu";
 
             percentLabel.AutoSize = false;
-            percentLabel.SetBounds(UiScale.S(16), UiScale.S(30), UiScale.S(300), UiScale.S(20));
-            percentLabel.ForeColor = Color.White;
-            percentLabel.Font = new Font("Microsoft YaHei", 10F, FontStyle.Bold);
+            percentLabel.SetBounds(UiScale.S(16), UiScale.S(33), UiScale.S(304), UiScale.S(22));
+            percentLabel.BackColor = Color.Transparent;
+            percentLabel.ForeColor = Color.FromArgb(241, 245, 249);
+            percentLabel.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold);
             percentLabel.Text = "0%";
 
             detailLabel.AutoSize = false;
-            detailLabel.SetBounds(UiScale.S(16), UiScale.S(52), UiScale.S(368), UiScale.S(34));
-            detailLabel.ForeColor = Color.Silver;
-            detailLabel.Font = new Font("Microsoft YaHei", 8.5F);
+            detailLabel.SetBounds(UiScale.S(16), UiScale.S(57), UiScale.S(376), UiScale.S(34));
+            detailLabel.BackColor = Color.Transparent;
+            detailLabel.ForeColor = Color.FromArgb(148, 163, 184);
+            detailLabel.Font = new Font("Microsoft YaHei UI", 8.5F);
             detailLabel.AutoEllipsis = true;
 
-            cancelButton.SetBounds(UiScale.S(322), UiScale.S(8), UiScale.S(62), UiScale.S(26));
+            cancelButton.SetBounds(UiScale.S(328), UiScale.S(10), UiScale.S(64), UiScale.S(26));
             cancelButton.Text = "取消";
+            cancelButton.Font = new Font("Microsoft YaHei UI", 8.5F);
             cancelButton.FlatStyle = FlatStyle.Flat;
             cancelButton.FlatAppearance.BorderSize = 1;
-            cancelButton.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 90);
-            cancelButton.BackColor = Color.FromArgb(45, 45, 45);
-            cancelButton.ForeColor = Color.Gainsboro;
+            cancelButton.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
+            cancelButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(46, 58, 82);
+            cancelButton.BackColor = Color.FromArgb(30, 41, 59);
+            cancelButton.ForeColor = Color.FromArgb(226, 232, 240);
+            cancelButton.Cursor = Cursors.Hand;
             cancelButton.TabStop = false;
             cancelButton.Click += delegate
             {
@@ -342,30 +502,60 @@ namespace TypeBridgeApp
             Controls.Add(cancelButton);
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            roundedByDwm = Glass.TryEnableRoundedCorners(Handle);
+            if (!roundedByDwm)
+            {
+                using (GraphicsPath shape = Glass.Rounded(new Rectangle(0, 0, Width, Height), UiScale.S(12)))
+                    Region = new Region(shape);
+            }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            Rectangle bar = new Rectangle(UiScale.S(16), UiScale.S(94),
-                ClientSize.Width - UiScale.S(32), UiScale.S(8));
-            using (GraphicsPath track = Glass.Rounded(bar, UiScale.S(4)))
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // 外框描边
+            Rectangle borderRect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (Pen pen = new Pen(Color.FromArgb(42, 53, 72), 1f))
             {
-                using (Brush fill = new SolidBrush(Color.FromArgb(58, 58, 58)))
-                    e.Graphics.FillPath(fill, track);
+                if (roundedByDwm)
+                    g.DrawRectangle(pen, borderRect);
+                else
+                {
+                    using (GraphicsPath path = Glass.Rounded(borderRect, UiScale.S(12)))
+                        g.DrawPath(pen, path);
+                }
+            }
+
+            // 头部状态小圆点
+            using (Brush dot = new SolidBrush(finished ? Color.FromArgb(16, 185, 129) : Color.FromArgb(59, 130, 246)))
+                g.FillEllipse(dot, UiScale.S(16), UiScale.S(17), UiScale.S(8), UiScale.S(8));
+
+            // 现代胶囊进度条
+            Rectangle bar = new Rectangle(UiScale.S(16), UiScale.S(100),
+                ClientSize.Width - UiScale.S(32), UiScale.S(7));
+            using (GraphicsPath track = Glass.Rounded(bar, UiScale.S(4)))
+            using (Brush fill = new SolidBrush(Color.FromArgb(35, 44, 63)))
+            {
+                g.FillPath(fill, track);
             }
 
             double ratio = totalBytes <= 0 ? 0 : Math.Min(1.0, (double)sentBytes / totalBytes);
             int width = (int)(bar.Width * ratio);
             if (width > 0)
             {
-                Rectangle done = new Rectangle(bar.X, bar.Y, Math.Max(width, UiScale.S(6)), bar.Height);
+                Rectangle done = new Rectangle(bar.X, bar.Y, Math.Max(width, UiScale.S(7)), bar.Height);
                 using (GraphicsPath path = Glass.Rounded(done, UiScale.S(4)))
+                using (LinearGradientBrush brush = new LinearGradientBrush(
+                    new Rectangle(done.X, done.Y, Math.Max(done.Width, 2), done.Height),
+                    Color.FromArgb(59, 130, 246), Color.FromArgb(56, 189, 248), 0f))
                 {
-                    using (LinearGradientBrush brush = new LinearGradientBrush(
-                        new Rectangle(done.X, done.Y, Math.Max(done.Width, 2), done.Height),
-                        Color.FromArgb(96, 176, 255), Color.FromArgb(64, 138, 240), 0f))
-                    {
-                        e.Graphics.FillPath(brush, path);
-                    }
+                    g.FillPath(brush, path);
                 }
             }
         }
@@ -408,8 +598,6 @@ namespace TypeBridgeApp
             lastRate = 0;
             lastReportTick = 0;
             startedUtc = DateTime.UtcNow;
-            // 上一次 Finish 隐藏了取消按钮并挂了 1.6s 自动隐藏；复用窗体时
-            // 两者都要复位，否则取消永远点不到，新传输还会被旧定时器一起隐藏。
             if (hideTimer != null)
             {
                 hideTimer.Stop();
@@ -424,10 +612,9 @@ namespace TypeBridgeApp
             Invalidate();
 
             Rectangle workArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            // 比气泡高一点，避免结果气泡盖住进度
             Location = new Point(
                 workArea.Right - Width - UiScale.S(24),
-                workArea.Bottom - Height - UiScale.S(120));
+                workArea.Bottom - Height - UiScale.S(116));
             if (!Visible)
                 Show();
             BringToFront();
@@ -462,11 +649,10 @@ namespace TypeBridgeApp
                 lastRate = rate;
 
             int percent = total <= 0 ? 0 : (int)Math.Min(100, sent * 100 / total);
-            percentLabel.Text = percent + "%　" + FormatBytes(sent) + " / " + FormatBytes(total);
+            percentLabel.Text = percent + "%  ·  " + FormatBytes(sent) + " / " + FormatBytes(total);
 
             string remaining = "—";
             string speed = "—";
-            // 共耗时太短时算出来的速率没意义（会显示成几十 GB/s），先按住不显示
             if (seconds > 0.8 && lastRate > 0)
             {
                 speed = FormatBytes((long)lastRate) + "/s";
@@ -481,7 +667,7 @@ namespace TypeBridgeApp
                     remaining = "00:00";
                 }
             }
-            detailLabel.Text = name + "\r\n" + speed + "　剩余 " + remaining;
+            detailLabel.Text = name + "\r\n" + speed + "  ·  剩余 " + remaining;
             Invalidate();
         }
 
@@ -531,6 +717,7 @@ namespace TypeBridgeApp
         private bool hot;
         private Point dragOrigin;
         private bool draggingWindow;
+        private bool roundedByDwm;
 
         internal DropPadForm(Action<string[]> handler)
         {
@@ -539,16 +726,11 @@ namespace TypeBridgeApp
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(UiScale.S(196), UiScale.S(126));
+            ClientSize = new Size(UiScale.S(204), UiScale.S(130));
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                 | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             AllowDrop = true;
-
-            using (GraphicsPath shape = Glass.Rounded(new Rectangle(0, 0, Width, Height), UiScale.S(20)))
-            {
-                Region = new Region(shape);
-            }
 
             DragEnter += delegate(object sender, DragEventArgs e)
             {
@@ -580,6 +762,17 @@ namespace TypeBridgeApp
             };
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            roundedByDwm = Glass.TryEnableRoundedCorners(Handle);
+            if (!roundedByDwm)
+            {
+                using (GraphicsPath shape = Glass.Rounded(new Rectangle(0, 0, Width, Height), UiScale.S(16)))
+                    Region = new Region(shape);
+            }
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -587,28 +780,21 @@ namespace TypeBridgeApp
 
             Rectangle bounds = ClientRectangle;
             using (LinearGradientBrush back = new LinearGradientBrush(bounds,
-                Color.FromArgb(250, 252, 255), Color.FromArgb(228, 236, 249), 100f))
+                hot ? Color.FromArgb(239, 246, 255) : Color.FromArgb(255, 255, 255),
+                hot ? Color.FromArgb(219, 234, 254) : Color.FromArgb(244, 247, 252), 90f))
             {
                 g.FillRectangle(back, bounds);
             }
 
-            Rectangle card = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (GraphicsPath path = Glass.Rounded(card, UiScale.S(19)))
+            Rectangle borderRect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (Pen rim = new Pen(hot ? Color.FromArgb(37, 99, 235) : Color.FromArgb(203, 213, 225), hot ? 1.5f : 1f))
             {
-                using (LinearGradientBrush fill = new LinearGradientBrush(
-                    new Rectangle(card.X, card.Y, card.Width, card.Height + 1),
-                    hot ? Color.FromArgb(255, 250, 252, 255) : Color.FromArgb(235, 252, 253, 255),
-                    hot ? Color.FromArgb(255, 226, 238, 254) : Color.FromArgb(205, 236, 242, 251), 90f))
+                if (roundedByDwm)
+                    g.DrawRectangle(rim, borderRect);
+                else
                 {
-                    g.FillPath(fill, path);
-                }
-                using (Pen rim = new Pen(Color.FromArgb(210, 255, 255, 255), 1.3f))
-                {
-                    g.DrawPath(rim, path);
-                }
-                using (Pen shade = new Pen(Color.FromArgb(52, 96, 122, 158), 1f))
-                {
-                    g.DrawArc(shade, card.X + 1, card.Y + 1, card.Width - 2, card.Height - 2, 0, 90);
+                    using (GraphicsPath path = Glass.Rounded(borderRect, UiScale.S(16)))
+                        g.DrawPath(rim, path);
                 }
             }
         }
@@ -619,37 +805,42 @@ namespace TypeBridgeApp
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            int iconX = Width / 2 - UiScale.S(16);
-            int iconY = UiScale.S(22);
-            Rectangle paper = new Rectangle(iconX, iconY, UiScale.S(32), UiScale.S(38));
-            using (GraphicsPath path = Glass.Rounded(paper, UiScale.S(6)))
+            // 现代蓝色上传徽章 + 向上箭头矢量图标
+            int badgeSize = UiScale.S(38);
+            int badgeX = Width / 2 - badgeSize / 2;
+            int badgeY = UiScale.S(20);
+            Rectangle badge = new Rectangle(badgeX, badgeY, badgeSize, badgeSize);
+            using (GraphicsPath path = Glass.Rounded(badge, UiScale.S(11)))
+            using (LinearGradientBrush fill = new LinearGradientBrush(
+                badge, Color.FromArgb(59, 130, 246), Color.FromArgb(29, 78, 216), 90f))
             {
-                using (SolidBrush fill = new SolidBrush(Color.FromArgb(hot ? 255 : 220, 74, 132, 226)))
-                {
-                    g.FillPath(fill, path);
-                }
-            }
-            using (Pen line = new Pen(Color.FromArgb(235, 255, 255, 255), 1.6f))
-            {
-                g.DrawLine(line, paper.Left + UiScale.S(8), paper.Top + UiScale.S(14), paper.Right - UiScale.S(8), paper.Top + UiScale.S(14));
-                g.DrawLine(line, paper.Left + UiScale.S(8), paper.Top + UiScale.S(21), paper.Right - UiScale.S(8), paper.Top + UiScale.S(21));
-                g.DrawLine(line, paper.Left + UiScale.S(8), paper.Top + UiScale.S(28), paper.Left + UiScale.S(18), paper.Top + UiScale.S(28));
+                g.FillPath(fill, path);
             }
 
-            using (Font f = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold))
-            using (Brush b = new SolidBrush(Color.FromArgb(46, 56, 74)))
+            int cx = badge.X + badge.Width / 2;
+            int cy = badge.Y + badge.Height / 2;
+            using (Pen arrow = new Pen(Color.White, 2.0f))
             {
-                TextRenderer.DrawText(g, hot ? "松手就放进 Ubuntu 桌面" : "拖文件到这里", f,
-                    new Rectangle(0, UiScale.S(68), Width, UiScale.S(20)),
-                    Color.FromArgb(46, 56, 74),
+                arrow.StartCap = LineCap.Round;
+                arrow.EndCap = LineCap.Round;
+                arrow.LineJoin = LineJoin.Round;
+                g.DrawLine(arrow, cx, cy + UiScale.S(7), cx, cy - UiScale.S(6));
+                g.DrawLine(arrow, cx - UiScale.S(5), cy - UiScale.S(1), cx, cy - UiScale.S(6));
+                g.DrawLine(arrow, cx + UiScale.S(5), cy - UiScale.S(1), cx, cy - UiScale.S(6));
+            }
+
+            using (Font f = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold))
+            {
+                TextRenderer.DrawText(g, hot ? "松手发送到 Ubuntu" : "拖文件到这里", f,
+                    new Rectangle(0, UiScale.S(66), Width, UiScale.S(22)),
+                    hot ? Color.FromArgb(29, 78, 216) : Color.FromArgb(15, 23, 42),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
-            using (Font f = new Font("Microsoft YaHei UI", 7.8f))
-            using (Brush b = new SolidBrush(Color.FromArgb(120, 130, 148)))
+            using (Font f = new Font("Microsoft YaHei UI", 8F))
             {
-                TextRenderer.DrawText(g, "→ Ubuntu 桌面", f,
-                    new Rectangle(0, UiScale.S(90), Width, UiScale.S(18)),
-                    Color.FromArgb(120, 130, 148),
+                TextRenderer.DrawText(g, "自动传送至 Ubuntu 桌面 · 可拖动位置", f,
+                    new Rectangle(0, UiScale.S(91), Width, UiScale.S(18)),
+                    Color.FromArgb(100, 116, 139),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
         }
@@ -686,6 +877,7 @@ namespace TypeBridgeApp
     {
         private readonly Action<string[]> onDrop;
         private bool hot;
+        private bool roundedByDwm;
 
         internal FileZoneForm(Action<string[]> handler)
         {
@@ -694,16 +886,11 @@ namespace TypeBridgeApp
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(UiScale.S(340), UiScale.S(128));
+            ClientSize = new Size(UiScale.S(348), UiScale.S(132));
             DoubleBuffered = true;
             AllowDrop = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                 | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-
-            using (GraphicsPath shape = Glass.Rounded(new Rectangle(0, 0, Width, Height), UiScale.S(22)))
-            {
-                Region = new Region(shape);
-            }
 
             DragEnter += delegate(object sender, DragEventArgs e)
             {
@@ -733,6 +920,17 @@ namespace TypeBridgeApp
             };
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            roundedByDwm = Glass.TryEnableRoundedCorners(Handle);
+            if (!roundedByDwm)
+            {
+                using (GraphicsPath shape = Glass.Rounded(new Rectangle(0, 0, Width, Height), UiScale.S(18)))
+                    Region = new Region(shape);
+            }
+        }
+
         protected override bool ShowWithoutActivation
         {
             get { return true; }
@@ -754,30 +952,29 @@ namespace TypeBridgeApp
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            Rectangle card = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (GraphicsPath path = Glass.Rounded(card, UiScale.S(21)))
+            Rectangle bounds = ClientRectangle;
+            using (LinearGradientBrush fill = new LinearGradientBrush(bounds,
+                hot ? Color.FromArgb(239, 246, 255) : Color.FromArgb(255, 255, 255),
+                hot ? Color.FromArgb(219, 234, 254) : Color.FromArgb(244, 247, 252), 90f))
             {
-                using (LinearGradientBrush fill = new LinearGradientBrush(
-                    new Rectangle(card.X, card.Y, card.Width, card.Height + 1),
-                    hot ? Color.FromArgb(255, 244, 249, 255) : Color.FromArgb(238, 250, 252, 255),
-                    hot ? Color.FromArgb(255, 214, 232, 255) : Color.FromArgb(208, 234, 241, 252), 90f))
+                g.FillRectangle(fill, bounds);
+            }
+
+            Rectangle borderRect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (Pen rim = new Pen(hot ? Color.FromArgb(37, 99, 235) : Color.FromArgb(203, 213, 225), hot ? 1.5f : 1f))
+            {
+                if (roundedByDwm)
+                    g.DrawRectangle(rim, borderRect);
+                else
                 {
-                    g.FillPath(fill, path);
-                }
-                using (Pen rim = new Pen(Color.FromArgb(215, 255, 255, 255), 1.3f))
-                {
-                    g.DrawPath(rim, path);
-                }
-                using (Pen shade = new Pen(Color.FromArgb(55, 96, 122, 158), 1f))
-                {
-                    g.DrawArc(shade, card.X + 1, card.Y + 1, card.Width - 2, card.Height - 2, 0, 90);
+                    using (GraphicsPath path = Glass.Rounded(borderRect, UiScale.S(18)))
+                        g.DrawPath(rim, path);
                 }
             }
 
-            // 虚线投放框
-            Rectangle inner = new Rectangle(UiScale.S(14), UiScale.S(14), Width - UiScale.S(28), Height - UiScale.S(28));
-            using (GraphicsPath dash = Glass.Rounded(inner, UiScale.S(14)))
-            using (Pen pen = new Pen(Color.FromArgb(150, 74, 132, 226), 1.6f))
+            Rectangle inner = new Rectangle(UiScale.S(12), UiScale.S(12), Width - UiScale.S(24), Height - UiScale.S(24));
+            using (GraphicsPath dash = Glass.Rounded(inner, UiScale.S(12)))
+            using (Pen pen = new Pen(hot ? Color.FromArgb(37, 99, 235) : Color.FromArgb(148, 163, 184), 1.5f))
             {
                 pen.DashStyle = DashStyle.Dash;
                 g.DrawPath(pen, dash);
@@ -790,20 +987,19 @@ namespace TypeBridgeApp
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            string title = hot ? "松手就放进 Ubuntu 桌面" : "拖到这里，放进 Ubuntu 桌面";
-            using (Font f = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold))
+            string title = hot ? "松手立即传送到 Ubuntu" : "拖到这里，发送到 Ubuntu";
+            using (Font f = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold))
             {
-                TextRenderer.DrawText(g, title, f, new Rectangle(0, UiScale.S(38), Width, UiScale.S(24)),
-                    Color.FromArgb(40, 52, 74),
+                TextRenderer.DrawText(g, title, f, new Rectangle(0, UiScale.S(40), Width, UiScale.S(26)),
+                    hot ? Color.FromArgb(29, 78, 216) : Color.FromArgb(15, 23, 42),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
-            using (Font f = new Font("Microsoft YaHei UI", 8F))
+            using (Font f = new Font("Microsoft YaHei UI", 8.5F))
             {
-                TextRenderer.DrawText(g, "文件会直接出现在下位机桌面", f, new Rectangle(0, UiScale.S(64), Width, UiScale.S(20)),
-                    Color.FromArgb(118, 130, 150),
+                TextRenderer.DrawText(g, "支持多文件直接拖放，传输时自动支持断点续传", f, new Rectangle(0, UiScale.S(70), Width, UiScale.S(20)),
+                    Color.FromArgb(100, 116, 139),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
         }
     }
-
 }

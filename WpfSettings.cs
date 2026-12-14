@@ -9,22 +9,16 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
-using System.Windows.Shell;
 using Switch = TypeBridgeApp.WpfUi.Switch;
 
 namespace TypeBridgeApp
 {
     /// <summary>
-    /// 设置窗口（WPF）：矢量文字 + 真实投影/圆角，不再依赖 GDI+ 手绘。
+    /// 设置窗口（WPF）：双栏 Fluent 设置工作台，自适应明暗主题。
     /// </summary>
     internal sealed class WpfSettingsWindow : Window
     {
-        // 共享控件的颜色与工厂在 WpfUi；这里保留短名，设置页里的大量调用不用改
-        private static readonly Color Ink = WpfUi.Ink;
-        private static readonly Color Sub = WpfUi.Sub;
-        private static readonly Color Line = WpfUi.Line;
-        private static readonly Color FieldBg = WpfUi.FieldBg;
-        private static readonly Color Accent = WpfUi.Accent;
+        private readonly WpfUi.Palette theme;
 
         private readonly TextBox hostBox = new TextBox();
         private readonly TextBox portBox = new TextBox();
@@ -33,21 +27,43 @@ namespace TypeBridgeApp
         private HotkeyCapture kbCapture;
         private HotkeyCapture mouseCapture;
         private HotkeyCapture activeCapture;
-        private readonly Switch linkSwitch = new Switch();
-        private readonly Switch edgeSwitchToggle = new Switch();
-        private readonly Switch reverseSwitch = new Switch();
-        private readonly Switch autoStartSwitch = new Switch();
-        private readonly Switch desktopShortcutSwitch = new Switch();
-        private readonly Switch startMenuSwitch = new Switch();
-        private readonly ScreenArranger arranger = new ScreenArranger();
+        private readonly Switch linkSwitch;
+        private readonly Switch edgeSwitchToggle;
+        private readonly Switch reverseSwitch;
+        private readonly Switch autoStartSwitch;
+        private readonly Switch autoStartAdminSwitch;
+        private readonly Switch desktopShortcutSwitch;
+        private readonly Switch startMenuSwitch;
+        private readonly WpfUi.SegmentedChoice trayClickChoice;
+        private readonly ScreenArranger arranger;
+
         private readonly TextBlock errorText = new TextBlock();
-        private readonly TextBlock probeText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 12, 0, 0) };
-        private readonly TextBlock routeText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private Border errorBanner;
+        private TextBlock footerHint;
+
+        private readonly TextBlock probeText = new TextBlock();
+        private Border probeContainer;
+
+        private readonly TextBlock routeText = new TextBlock();
+        private Ellipse sidebarStatusDot;
+        private TextBlock sidebarStatusTitle;
+        private TextBlock sidebarStatusSub;
+        private TextBlock sidebarHotkeyText;
+
+        private ScrollViewer scroller;
+        private StackPanel mainStack;
+        private readonly List<UIElement> sectionElements = new List<UIElement>();
+        private readonly List<Border> navItems = new List<Border>();
+        private readonly List<Border> navIndicators = new List<Border>();
+        private readonly List<TextBlock> navLabels = new List<TextBlock>();
+        private int activeNavIndex;
+
         private readonly System.Windows.Threading.DispatcherTimer routeTimer = new System.Windows.Threading.DispatcherTimer();
         internal Func<string> ConnectionStatus;
         internal Func<string> DiagnosticSnapshot;
         private int probeGeneration;
         private bool windowClosed;
+        private readonly bool isFirstRun;
         private readonly string initialEdge;
         private readonly string initialOffset;
         private readonly string initialRemotePosition;
@@ -58,11 +74,10 @@ namespace TypeBridgeApp
         private bool edgeSwitch;
         private bool reverseEnable;
         private bool autoStart;
+        private bool autoStartAsAdmin;
         private bool desktopShortcut;
         private bool startMenuShortcut;
-
-        [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig = true)]
-        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        private bool trayClickOpensSettings;
 
         internal string Host { get; private set; }
         internal int Port { get; private set; }
@@ -84,8 +99,10 @@ namespace TypeBridgeApp
         internal bool ReverseEnable { get { return reverseEnable; } }
 
         internal bool AutoStart { get { return autoStart; } }
+        internal bool AutoStartAsAdmin { get { return autoStartAsAdmin; } }
         internal bool DesktopShortcut { get { return desktopShortcut; } }
         internal bool StartMenuShortcut { get { return startMenuShortcut; } }
+        internal bool TrayClickOpensSettings { get { return trayClickOpensSettings; } }
 
         /// <summary>只接受守护进程认识的四个方向，缺省与 BridgeApplicationContext 一致（Ubuntu 在右）。</summary>
         private static string NormalizeEdge(string value)
@@ -100,7 +117,30 @@ namespace TypeBridgeApp
             string recvDirValue, string remoteDirValue,
             bool firstRun, string layoutOffsetValue, bool reverseEnableValue,
             IntegrationState integrationValue, string remotePositionValue, int remoteWidthValue, int remoteHeightValue)
+            : this(host, port, keyboardHotkey, mouseHotkey, linkMouseValue, edgeSwitchValue, switchEdgeValue,
+                recvDirValue, remoteDirValue, firstRun, layoutOffsetValue, reverseEnableValue,
+                integrationValue, remotePositionValue, remoteWidthValue, remoteHeightValue, false)
         {
+        }
+
+        internal WpfSettingsWindow(string host, int port, Hotkey keyboardHotkey, Hotkey mouseHotkey,
+            bool linkMouseValue, bool edgeSwitchValue, string switchEdgeValue,
+            string recvDirValue, string remoteDirValue,
+            bool firstRun, string layoutOffsetValue, bool reverseEnableValue,
+            IntegrationState integrationValue, string remotePositionValue, int remoteWidthValue, int remoteHeightValue,
+            bool trayClickOpensSettingsValue)
+        {
+            theme = WpfUi.Palette.ForSystem();
+            linkSwitch = new Switch(theme);
+            edgeSwitchToggle = new Switch(theme);
+            reverseSwitch = new Switch(theme);
+            autoStartSwitch = new Switch(theme);
+            autoStartAdminSwitch = new Switch(theme);
+            desktopShortcutSwitch = new Switch(theme);
+            startMenuSwitch = new Switch(theme);
+            trayClickChoice = new WpfUi.SegmentedChoice(theme, "双击切换键鼠", "单击打开设置");
+            arranger = new ScreenArranger(theme);
+
             Host = host;
             Port = port;
             KeyboardHotkey = keyboardHotkey;
@@ -110,10 +150,13 @@ namespace TypeBridgeApp
             linkMouse = linkMouseValue;
             edgeSwitch = edgeSwitchValue;
             reverseEnable = reverseEnableValue;
+            isFirstRun = firstRun;
             integration = integrationValue;
-            autoStart = integrationValue != null && integrationValue.AutoStart;
+            autoStartAsAdmin = integrationValue != null && integrationValue.AutoStartAsAdmin;
+            autoStart = (integrationValue != null && integrationValue.AutoStart) || autoStartAsAdmin;
             desktopShortcut = integrationValue != null && integrationValue.DesktopShortcut;
             startMenuShortcut = integrationValue != null && integrationValue.StartMenuShortcut;
+            trayClickOpensSettings = trayClickOpensSettingsValue;
             initialEdge = NormalizeEdge(switchEdgeValue);
             initialOffset = layoutOffsetValue ?? string.Empty;
             initialRemotePosition = remotePositionValue;
@@ -121,32 +164,28 @@ namespace TypeBridgeApp
             remoteScreenHeight = remoteHeightValue;
 
             Title = firstRun ? "TypeBridge 首次设置" : "TypeBridge 设置";
-            // 普通窗口：标题栏、最小化/最大化/关闭、四边缩放全部交给系统，
-            // 和任意 Windows 软件一样，按钮不会跟着内容滚走。
             WindowStyle = WindowStyle.SingleBorderWindow;
             AllowsTransparency = false;
-            Background = new SolidColorBrush(Color.FromRgb(245, 248, 254));
+            Background = new SolidColorBrush(theme.CanvasBg);
             ResizeMode = ResizeMode.CanResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            ShowInTaskbar = true;   // 最小化后才能从任务栏恢复
-            Width = 560;
-            Height = Math.Min(780, SystemParameters.WorkArea.Height - 80);
-            MinWidth = 470;
-            MinHeight = 400;
-            MaxWidth = 920;
+            ShowInTaskbar = true;
+            Width = 896;
+            Height = Math.Min(700, SystemParameters.WorkArea.Height - 60);
+            MinWidth = 716;
+            MinHeight = 500;
+            MaxWidth = 1140;
             MaxHeight = SystemParameters.WorkArea.Height - 12;
 
-            // 文字清晰度：明确中文字体、小字号用 Display 模式对齐整像素、布局按整像素舍入。
-            // 阴影单独成层，不给含文字的容器挂 Effect，否则整棵树会被光栅化。
             FontFamily = new FontFamily("Microsoft YaHei UI, Microsoft YaHei, Segoe UI");
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
 
-            kbCapture = new HotkeyCapture(ActivateCapture);
+            kbCapture = new HotkeyCapture(theme, ActivateCapture);
             kbCapture.SetValue(keyboardHotkey);
-            mouseCapture = new HotkeyCapture(ActivateCapture);
+            mouseCapture = new HotkeyCapture(theme, ActivateCapture);
             mouseCapture.SetValue(mouseHotkey);
 
             Content = BuildContent();
@@ -156,10 +195,6 @@ namespace TypeBridgeApp
             Closed += delegate { windowClosed = true; probeGeneration++; routeTimer.Stop(); dragPoller.Stop(); };
             PreviewKeyDown += OnWindowKeyDown;
 
-            // 拖动"屏幕排列"里的方块：挂在窗口级 Preview 事件上，
-            // 这样不依赖画布/方块自己能不能收到鼠标事件（窗口一定能收到）。
-            // 按住方块期间用定时器轮询光标位置来移动它：不依赖 MouseMove 事件
-            // （按下并捕获鼠标后，实测移动事件并不会稳定送到窗口，方块就"拖不动"）。
             dragPoller.Interval = TimeSpan.FromMilliseconds(16);
             dragPoller.Tick += delegate { PollDrag(); };
 
@@ -183,17 +218,10 @@ namespace TypeBridgeApp
             };
         }
 
-        /// <summary>Win11 下让 DWM 给系统窗口画圆角；Win10 不认识这个属性，直接忽略。</summary>
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
-            try
-            {
-                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-                int round = 2; // DWMWCP_ROUND
-                DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
-            }
-            catch { }
+            WpfUi.ApplyWindowChrome(this, theme);
         }
 
         // ---------- 快捷键捕获 ----------
@@ -236,14 +264,13 @@ namespace TypeBridgeApp
             int vk = KeyInterop.VirtualKeyFromKey(key);
             if (mods == ModifierKeys.None)
             {
-                // 无修饰键只放行安全整键（ScrollLock / Pause / Menu / F13–F24）。
-                // 普通键盘没有 F13–F24，但前三个键都存在且几乎不被软件占用。
                 if (!Hotkey.IsSafeBareKey((System.Windows.Forms.Keys)vk))
                 {
                     e.Handled = true;
                     return;
                 }
                 activeCapture.SetValue(new Hotkey(false, false, false, false, (System.Windows.Forms.Keys)vk));
+                UpdateSidebarHotkey();
                 ActivateCapture(null);
                 e.Handled = true;
                 return;
@@ -251,14 +278,20 @@ namespace TypeBridgeApp
 
             activeCapture.SetValue(new Hotkey((mods & ModifierKeys.Control) != 0, (mods & ModifierKeys.Alt) != 0,
                 (mods & ModifierKeys.Shift) != 0, (mods & ModifierKeys.Windows) != 0, (System.Windows.Forms.Keys)vk));
+            UpdateSidebarHotkey();
             ActivateCapture(null);
             e.Handled = true;
+        }
+
+        private void UpdateSidebarHotkey()
+        {
+            if (sidebarHotkeyText != null && kbCapture != null && kbCapture.Value != null)
+                sidebarHotkeyText.Text = kbCapture.Value.ToString();
         }
 
         private readonly System.Windows.Threading.DispatcherTimer dragPoller =
             new System.Windows.Threading.DispatcherTimer();
 
-        /// <summary>按住方块时每 16ms 取一次光标位置推着方块走。</summary>
         private void PollDrag()
         {
             if (!arranger.IsDragging)
@@ -269,201 +302,417 @@ namespace TypeBridgeApp
             arranger.DragTo(System.Windows.Input.Mouse.GetPosition(arranger));
         }
 
-        // ---------- 结构 ----------
-
-
+        // ---------- 界面骨架 ----------
 
         private UIElement BuildContent()
         {
-            Border shell = new Border
+            Grid root = new Grid
             {
-                // 系统窗口自带圆角与投影，内容铺满即可；四角由 DWM 裁成圆角
-                Margin = new Thickness(0),
-                Background = new LinearGradientBrush(
-                    Color.FromRgb(255, 255, 255), Color.FromRgb(240, 245, 253), new Point(0, 0), new Point(0.3, 1))
+                Background = new SolidColorBrush(theme.CanvasBg)
             };
-            StackPanel stack = new StackPanel { Margin = new Thickness(22, 16, 22, 20) };
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(228) });
+            root.ColumnDefinitions.Add(new ColumnDefinition());
 
-            stack.Children.Add(new TextBlock
-            {
-                Text = "Windows ⇄ Ubuntu 键鼠与文件",
-                FontSize = 12.5,
-                Margin = new Thickness(2, 0, 0, 12),
-                Foreground = new SolidColorBrush(Sub)
-            });
-            stack.Children.Add(BuildAddressCard());
-            StackPanel diagnostics = new StackPanel();
-            UIElement diagnosticsCard = Card("当前通道与诊断日志", diagnostics);
-            diagnostics.Children.Add(routeText);
-            diagnostics.Children.Add(Note("日志自动记录连接、切换、异常与延迟，不记录输入或剪贴板正文。复现后导出两端日志，并注明故障时间。"));
-            Button export = SecondaryButton("导出诊断日志…");
-            export.HorizontalAlignment = HorizontalAlignment.Left;
-            export.Click += delegate { Diagnostics.ExportDialog(this, DiagnosticSnapshot); };
-            diagnostics.Children.Add(export);
-            stack.Children.Add(diagnosticsCard);
+            UIElement sidebar = BuildSidebar();
+            root.Children.Add(sidebar);
 
-            StackPanel hotkeyBody = new StackPanel();
-            UIElement hotkeyCard = Card("切换快捷键", hotkeyBody);
-            hotkeyBody.Children.Add(BuildLinkRow());
-            hotkeyBody.Children.Add(Row("键盘快捷键", kbCapture, 150));
-            hotkeyBody.Children.Add(Row("鼠标快捷键", mouseCapture, 150));
-            hotkeyBody.Children.Add(Note("点输入框后按下组合键，至少含 Ctrl / Alt / Shift；也可单独用 ScrollLock / Pause / Menu"));
-            stack.Children.Add(hotkeyCard);
+            Grid rightArea = new Grid();
+            rightArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            rightArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(rightArea, 1);
 
-            StackPanel reverseBody = new StackPanel();
-            UIElement reverseCard = Card("双向共享", reverseBody);
-            reverseSwitch.IsOn = reverseEnable;
-            reverseSwitch.Toggled += delegate { reverseEnable = reverseSwitch.IsOn; };
-            reverseBody.Children.Add(ToggleRow(reverseSwitch,
-                "允许 Ubuntu 用它的键鼠操作这台电脑",
-                "在 Ubuntu 上按 Ctrl+Alt+U（可在 Ubuntu 端配置），或把指针推出共享边就切过去；在本机按 "
-                    + KeyboardHotkey + " 收回"));
-            reverseBody.Children.Add(Note("两边不会同时生效：本机正在把键鼠送往 Ubuntu 时，Ubuntu 那边的接管请求会被拒绝"));
-            stack.Children.Add(reverseCard);
+            mainStack = new StackPanel { Margin = new Thickness(26, 20, 24, 22) };
+            mainStack.Children.Add(BuildPageHeader());
 
-            StackPanel layoutBody = new StackPanel();
-            UIElement layoutCard = Card("屏幕排列", layoutBody);
-            // 有摆放位置就以它为准（SetOffset 会按主方向派生切屏方向）；
-            // 只有没有位置时才用 ini 里的 switch_edge，避免先设再被静默覆盖。
-            arranger.Configure(initialRemotePosition, remoteScreenWidth, remoteScreenHeight, initialEdge);
-            layoutBody.Children.Add(arranger);
-            TextBlock hint = Note("本机屏幕跟随 Windows 显示设置。拖动 Ubuntu 与任一屏幕贴边；绿色边段可切换，本机屏幕之间照常通行。");
-            hint.Margin = new Thickness(0, 8, 0, 0);
-            layoutBody.Children.Add(hint);
-            Button refreshScreens = SecondaryButton("刷新本机屏幕");
-            refreshScreens.HorizontalAlignment = HorizontalAlignment.Left;
-            refreshScreens.Margin = new Thickness(0, 8, 0, 8);
-            refreshScreens.Click += delegate { arranger.RefreshScreens(); };
-            layoutBody.Children.Add(refreshScreens);
+            UIElement addressCard = BuildAddressCard();
+            UIElement layoutCard = BuildLayoutCard();
+            UIElement inputCard = BuildInputAndReverseCard();
+            UIElement diagnosticsCard = BuildDiagnosticsCard();
+            UIElement fileCard = BuildFileCard();
+            UIElement startupCard = BuildStartupCard();
 
-            // 边缘切屏总开关：以前只能改 ini 里的 edge_switch，设置页没入口
-            edgeSwitchToggle.IsOn = edgeSwitch;
-            edgeSwitchToggle.Toggled += delegate
-            {
-                edgeSwitch = edgeSwitchToggle.IsOn;
-                arranger.Opacity = edgeSwitch ? 1.0 : 0.45;
-            };
-            arranger.Opacity = edgeSwitch ? 1.0 : 0.45;
-            layoutBody.Children.Add(ToggleRow(edgeSwitchToggle,
-                "启用边缘切屏", "只在绿色接壤边段切换；关闭后使用快捷键切换"));
-            stack.Children.Add(layoutCard);
+            sectionElements.Clear();
+            sectionElements.Add(addressCard);
+            sectionElements.Add(layoutCard);
+            sectionElements.Add(inputCard);
+            sectionElements.Add(diagnosticsCard);
+            sectionElements.Add(fileCard);
+            sectionElements.Add(startupCard);
 
-            StackPanel fileBody = new StackPanel();
-            UIElement fileCard = Card("文件路径", fileBody);
-            fileBody.Children.Add(Label("从 Ubuntu 收到的文件保存到"));
-            Grid recvRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            recvRow.ColumnDefinitions.Add(new ColumnDefinition());
-            recvRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            recvBox.Text = RecvDir;
-            recvRow.Children.Add(Field(recvBox));
-            Button browse = SecondaryButton("浏览");
-            browse.Margin = new Thickness(8, 0, 0, 0);
-            browse.Click += delegate
-            {
-                using (System.Windows.Forms.FolderBrowserDialog dialog = new System.Windows.Forms.FolderBrowserDialog())
-                {
-                    dialog.Description = "选择从 Ubuntu 收到的文件保存位置";
-                    if (recvBox.Text.Length > 0 && System.IO.Directory.Exists(recvBox.Text))
-                        dialog.SelectedPath = recvBox.Text;
-                    if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                        recvBox.Text = dialog.SelectedPath;
-                }
-            };
-            Grid.SetColumn(browse, 1);
-            recvRow.Children.Add(browse);
-            fileBody.Children.Add(recvRow);
-            fileBody.Children.Add(Label("发送到 Ubuntu 的目录（留空 = Ubuntu 桌面）"));
-            remoteBox.Text = RemoteDir;
-            fileBody.Children.Add(Field(remoteBox));
-            stack.Children.Add(fileCard);
+            for (int i = 0; i < sectionElements.Count; i++)
+                mainStack.Children.Add(sectionElements[i]);
 
-            StackPanel startupBody = new StackPanel();
-            UIElement startupCard = Card("开机与快捷方式", startupBody);
-            autoStartSwitch.IsOn = autoStart;
-            autoStartSwitch.Toggled += delegate { autoStart = autoStartSwitch.IsOn; };
-            startupBody.Children.Add(ToggleRow(autoStartSwitch,
-                "开机自动启动", "登录 Windows 后自动在托盘运行，不用每次手动打开"));
-            desktopShortcutSwitch.IsOn = desktopShortcut;
-            desktopShortcutSwitch.Toggled += delegate { desktopShortcut = desktopShortcutSwitch.IsOn; };
-            startupBody.Children.Add(ToggleRow(desktopShortcutSwitch,
-                "桌面快捷方式", "在桌面放一个 TypeBridge 图标"));
-            startMenuSwitch.IsOn = startMenuShortcut;
-            startMenuSwitch.Toggled += delegate { startMenuShortcut = startMenuSwitch.IsOn; };
-            startupBody.Children.Add(ToggleRow(startMenuSwitch,
-                "开始菜单快捷方式", "在开始菜单和应用列表里显示 TypeBridge"));
-            string integrationTarget = integration != null
-                ? integration.ExecutablePath : WindowsInstall.CurrentExecutable;
-            startupBody.Children.Add(Note(integration != null && integration.Installed
-                ? "当前已安装到 " + integration.InstallDirectory
-                : "当前是免安装运行，快捷方式指向 " + integrationTarget
-                    + "；想固定到本机请运行 TypeBridgeSetup.exe"));
-            stack.Children.Add(startupCard);
-
-            errorText.Foreground = new SolidColorBrush(Color.FromRgb(198, 52, 52));
-            errorText.FontSize = 12;
-            errorText.Margin = new Thickness(2, 2, 0, 0);
-            errorText.Visibility = Visibility.Collapsed;
-            stack.Children.Add(errorText);
-
-            // 卡片区可滚动，页脚固定常驻，避免保存按钮被挤出屏幕
-            ScrollViewer scroller = new ScrollViewer
+            scroller = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = stack
+                Content = mainStack
             };
-            Grid layout = new Grid();
-            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            layout.Children.Add(scroller);
+            WpfUi.ApplyModernScrollBar(scroller, theme);
+            scroller.ScrollChanged += OnScrollerChanged;
+            rightArea.Children.Add(scroller);
 
             UIElement footer = BuildFooter();
             Grid.SetRow(footer, 1);
-            layout.Children.Add(footer);
+            rightArea.Children.Add(footer);
+
+            root.Children.Add(rightArea);
+            SetActiveNav(0);
+            return root;
+        }
+
+        private UIElement BuildSidebar()
+        {
+            Border shell = new Border
+            {
+                Background = new SolidColorBrush(theme.SidebarBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(0, 0, 1, 0),
+                Padding = new Thickness(14, 18, 14, 16)
+            };
+
+            Grid layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            // 品牌区
+            StackPanel brandRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(4, 0, 2, 16)
+            };
+            brandRow.Children.Add(WpfUi.BrandBadge(32));
+            StackPanel brandText = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(9, 0, 0, 0)
+            };
+            StackPanel titleLine = new StackPanel { Orientation = Orientation.Horizontal };
+            titleLine.Children.Add(new TextBlock
+            {
+                Text = "TypeBridge",
+                FontSize = 14.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(theme.Ink),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            string version = FormatShortVersion();
+            if (!string.IsNullOrEmpty(version))
+            {
+                Border vBadge = WpfUi.PillBadge(version, theme.AccentSoft, theme.AccentSoftBorder, theme.Accent);
+                vBadge.Padding = new Thickness(6, 1.5, 6, 1.5);
+                vBadge.Margin = new Thickness(6, 0, 0, 0);
+                TextBlock badgeText = vBadge.Child as TextBlock;
+                if (badgeText != null) badgeText.FontSize = 10;
+                titleLine.Children.Add(vBadge);
+            }
+            brandText.Children.Add(titleLine);
+            brandText.Children.Add(new TextBlock
+            {
+                Text = "Windows ⇄ Ubuntu",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(theme.Muted),
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            brandRow.Children.Add(brandText);
+            layout.Children.Add(brandRow);
+
+            // 实时连接状态卡片
+            Border statusCard = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(theme.CardBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(11, 9, 11, 9),
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            StackPanel statusStack = new StackPanel();
+            StackPanel statusTop = new StackPanel { Orientation = Orientation.Horizontal };
+            sidebarStatusDot = new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = new SolidColorBrush(theme.Warning),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 7, 0)
+            };
+            sidebarStatusTitle = new TextBlock
+            {
+                Text = "正在检测连接",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(theme.Ink),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            statusTop.Children.Add(sidebarStatusDot);
+            statusTop.Children.Add(sidebarStatusTitle);
+            statusStack.Children.Add(statusTop);
+
+            sidebarStatusSub = new TextBlock
+            {
+                Text = "等待状态刷新…",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(theme.Muted),
+                Margin = new Thickness(15, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            statusStack.Children.Add(sidebarStatusSub);
+            statusCard.Child = statusStack;
+            Grid.SetRow(statusCard, 1);
+            layout.Children.Add(statusCard);
+
+            // 导航项列表
+            StackPanel navList = new StackPanel();
+            navItems.Clear();
+            navIndicators.Clear();
+            navLabels.Clear();
+            navList.Children.Add(BuildNavItem(0, "连接地址", WpfUi.IconGlobe));
+            navList.Children.Add(BuildNavItem(1, "屏幕排列", WpfUi.IconMonitor));
+            navList.Children.Add(BuildNavItem(2, "键鼠与切换", WpfUi.IconKeyboard));
+            navList.Children.Add(BuildNavItem(3, "通道与诊断", WpfUi.IconActivity));
+            navList.Children.Add(BuildNavItem(4, "文件路径", WpfUi.IconFolder));
+            navList.Children.Add(BuildNavItem(5, "系统集成", WpfUi.IconRocket));
+            Grid.SetRow(navList, 2);
+            layout.Children.Add(navList);
+
+            // 底部快捷键提示条
+            Border tipBox = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(theme.CardBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 8, 10, 8)
+            };
+            Grid tipGrid = new Grid();
+            tipGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            tipGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            tipGrid.Children.Add(new TextBlock
+            {
+                Text = "快速切换键",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(theme.Muted),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Border keyBadge = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(theme.InsetBg),
+                BorderBrush = new SolidColorBrush(theme.FieldBorder),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(7, 2, 7, 2)
+            };
+            sidebarHotkeyText = new TextBlock
+            {
+                Text = KeyboardHotkey != null ? KeyboardHotkey.ToString() : "Ctrl+Alt+U",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(theme.Ink)
+            };
+            keyBadge.Child = sidebarHotkeyText;
+            Grid.SetColumn(keyBadge, 1);
+            tipGrid.Children.Add(keyBadge);
+            tipBox.Child = tipGrid;
+            Grid.SetRow(tipBox, 3);
+            layout.Children.Add(tipBox);
 
             shell.Child = layout;
-
             return shell;
         }
 
-
-
-
-
-
-
-
-
-
-
-        /// <summary>解析 "dx,dy" 形式的偏移，非法就返回 false。</summary>
-        private static bool TryParseOffset(string text, out double x, out double y)
+        private static string FormatShortVersion()
         {
-            x = 0;
-            y = 0;
-            if (string.IsNullOrEmpty(text))
-                return false;
-            string[] parts = text.Split(',');
-            if (parts.Length != 2)
-                return false;
-            return double.TryParse(parts[0].Trim(), out x)
-                && double.TryParse(parts[1].Trim(), out y);
+            try
+            {
+                string raw = System.Windows.Forms.Application.ProductVersion ?? string.Empty;
+                string[] parts = raw.Split('.');
+                if (parts.Length >= 3)
+                    return "v" + parts[0] + "." + parts[1] + "." + parts[2];
+                if (raw.Length > 0)
+                    return "v" + raw;
+            }
+            catch { }
+            return string.Empty;
         }
+
+        private UIElement BuildNavItem(int index, string label, string iconPath)
+        {
+            Border item = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 4),
+                Cursor = Cursors.Hand
+            };
+
+            Grid row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+
+            Border indicator = new Border
+            {
+                Width = 3,
+                Height = 14,
+                CornerRadius = new CornerRadius(1.5),
+                Background = new SolidColorBrush(theme.Accent),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Hidden
+            };
+            row.Children.Add(indicator);
+
+            UIElement icon = WpfUi.Icon(iconPath, theme.Sub, 15, 1.7);
+            FrameworkElement iconEl = icon as FrameworkElement;
+            if (iconEl != null)
+            {
+                iconEl.Margin = new Thickness(0, 0, 9, 0);
+                iconEl.VerticalAlignment = VerticalAlignment.Center;
+            }
+            Grid.SetColumn(icon, 1);
+            row.Children.Add(icon);
+
+            TextBlock text = new TextBlock
+            {
+                Text = label,
+                FontSize = 13,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(theme.Sub),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(text, 2);
+            row.Children.Add(text);
+
+            item.Child = row;
+            item.MouseEnter += delegate
+            {
+                if (activeNavIndex != index)
+                    item.Background = new SolidColorBrush(theme.NavHover);
+            };
+            item.MouseLeave += delegate
+            {
+                if (activeNavIndex != index)
+                    item.Background = Brushes.Transparent;
+            };
+            item.MouseLeftButtonDown += delegate { ScrollToSection(index); };
+
+            navItems.Add(item);
+            navIndicators.Add(indicator);
+            navLabels.Add(text);
+            return item;
+        }
+
+        private void SetActiveNav(int index)
+        {
+            if (index < 0 || index >= navItems.Count) return;
+            activeNavIndex = index;
+            for (int i = 0; i < navItems.Count; i++)
+            {
+                bool active = i == index;
+                navItems[i].Background = active ? new SolidColorBrush(theme.NavActive) : Brushes.Transparent;
+                navItems[i].BorderBrush = active ? new SolidColorBrush(theme.NavActiveBorder) : Brushes.Transparent;
+                navIndicators[i].Visibility = active ? Visibility.Visible : Visibility.Hidden;
+                navLabels[i].Foreground = new SolidColorBrush(active ? theme.Ink : theme.Sub);
+                navLabels[i].FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+            }
+        }
+
+        private void ScrollToSection(int index)
+        {
+            SetActiveNav(index);
+            if (scroller == null || mainStack == null || index < 0 || index >= sectionElements.Count)
+                return;
+            UIElement target = sectionElements[index];
+            try
+            {
+                Point offset = target.TransformToAncestor(mainStack).Transform(new Point(0, 0));
+                scroller.ScrollToVerticalOffset(Math.Max(0, offset.Y - 12));
+            }
+            catch { }
+        }
+
+        private void OnScrollerChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (scroller == null || mainStack == null || sectionElements.Count == 0)
+                return;
+            double viewTop = scroller.VerticalOffset;
+            if (scroller.ScrollableHeight > 0 && viewTop >= scroller.ScrollableHeight - 8)
+            {
+                SetActiveNav(sectionElements.Count - 1);
+                return;
+            }
+
+            int best = 0;
+            for (int i = 0; i < sectionElements.Count; i++)
+            {
+                try
+                {
+                    double top = sectionElements[i].TransformToAncestor(mainStack).Transform(new Point(0, 0)).Y;
+                    if (top <= viewTop + 90)
+                        best = i;
+                }
+                catch { }
+            }
+            if (best != activeNavIndex)
+                SetActiveNav(best);
+        }
+
+        private UIElement BuildPageHeader()
+        {
+            StackPanel header = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
+            header.Children.Add(new TextBlock
+            {
+                Text = isFirstRun ? "欢迎使用 TypeBridge" : "偏好设置",
+                FontSize = 20,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(theme.Ink)
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = isFirstRun
+                    ? "填写 Ubuntu 地址与端口即可开始使用，一套键鼠同时操控两台电脑。"
+                    : "调整连接、跨屏边缘、快捷键与文件同步行为，保存后立即生效。",
+                FontSize = 12.5,
+                Foreground = new SolidColorBrush(theme.Muted),
+                Margin = new Thickness(0, 4, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
+            return header;
+        }
+
+        // ---------- 设置卡片 ----------
 
         private UIElement BuildAddressCard()
         {
-            StackPanel card = new StackPanel();
-            UIElement cardHost = Card("Ubuntu 地址", card);
+            StackPanel body = new StackPanel();
 
-            Grid addressRow = new Grid();
-            addressRow.ColumnDefinitions.Add(new ColumnDefinition());
-            addressRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid inputGrid = new Grid();
+            inputGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(122) });
+            inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            StackPanel hostCol = new StackPanel();
+            hostCol.Children.Add(Label("Ubuntu 地址（多个用逗号分隔，自动优选最快）"));
             hostBox.Text = Host;
-            addressRow.Children.Add(Field(hostBox));
+            hostCol.Children.Add(Field(hostBox));
+            inputGrid.Children.Add(hostCol);
+
+            StackPanel portCol = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
+            portCol.Children.Add(Label("端口（默认 4321）"));
+            portBox.Text = Port.ToString(CultureInfo.InvariantCulture);
+            portCol.Children.Add(Field(portBox));
+            Grid.SetColumn(portCol, 1);
+            inputGrid.Children.Add(portCol);
 
             Button detect = SecondaryButton("测一下");
-            detect.Margin = new Thickness(8, 0, 0, 0);
+            detect.Margin = new Thickness(10, 0, 0, 0);
+            detect.VerticalAlignment = VerticalAlignment.Bottom;
             detect.Click += delegate
             {
                 string target = hostBox.Text.Trim();
@@ -476,7 +725,7 @@ namespace TypeBridgeApp
                 string capturedPort = portBox.Text;
                 detect.IsEnabled = false;
                 detect.Content = "测试中";
-                probeText.Text = "正在测试全部地址…";
+                SetProbeText("正在并行测试全部地址…");
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
                     string report;
@@ -501,61 +750,136 @@ namespace TypeBridgeApp
                             detect.IsEnabled = true;
                             detect.Content = "测一下";
                             if (generation != probeGeneration || hostBox.Text.Trim() != target || portBox.Text != capturedPort)
-                            { probeText.Text = "地址或端口已修改，请重新测试。"; return; }
-                            probeText.Text = report;
-                            errorText.Visibility = Visibility.Collapsed;
+                            { SetProbeText("地址或端口已修改，请重新测试。"); return; }
+                            SetProbeText(report);
+                            ClearError();
                         }));
                     }
                     catch { }
                 });
             };
-            Grid.SetColumn(detect, 1);
-            addressRow.Children.Add(detect);
+            Grid.SetColumn(detect, 2);
+            inputGrid.Children.Add(detect);
 
-            card.Children.Add(Label("多个地址用逗号分隔，自动连延迟最低的那个"));
-            card.Children.Add(addressRow);
+            body.Children.Add(inputGrid);
 
-            Grid portRow = new Grid { Margin = new Thickness(0, 12, 0, 0) };
-            portRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
-            portRow.ColumnDefinitions.Add(new ColumnDefinition());
-            portBox.Text = Port.ToString(CultureInfo.InvariantCulture);
-            portRow.Children.Add(Field(portBox));
+            probeText.FontFamily = new FontFamily("Consolas, Microsoft YaHei UI");
+            probeText.FontSize = 12;
+            probeText.Foreground = new SolidColorBrush(theme.Sub);
+            probeText.TextWrapping = TextWrapping.Wrap;
 
-            TextBlock portHint = new TextBlock
+            probeContainer = new Border
             {
-                Text = "默认 4321",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Sub),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0)
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(theme.InsetBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 12, 0, 0),
+                Visibility = Visibility.Collapsed,
+                Child = probeText
             };
-            Grid.SetColumn(portHint, 1);
-            portRow.Children.Add(portHint);
+            body.Children.Add(probeContainer);
 
-            card.Children.Add(Label("端口"));
-            card.Children.Add(portRow);
-            card.Children.Add(probeText);
             hostBox.TextChanged += delegate { InvalidateProbe(); };
             portBox.TextChanged += delegate { InvalidateProbe(); };
-            return cardHost;
+
+            return WpfUi.SectionCard(theme, "连接地址", "自动选路", WpfUi.IconGlobe, null, body);
+        }
+
+        private void SetProbeText(string text)
+        {
+            probeText.Text = text ?? string.Empty;
+            if (probeContainer != null)
+                probeContainer.Visibility = probeText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void InvalidateProbe()
         {
             probeGeneration++;
-            if (probeText.Text.Length > 0) probeText.Text = "地址或端口已修改，请重新测试。";
+            if (probeText.Text.Length > 0)
+                SetProbeText("地址或端口已修改，请重新测试。");
         }
 
-        private void RefreshConnectionStatus()
+        private UIElement BuildLayoutCard()
         {
-            routeText.Text = ConnectionStatus == null ? "控制通道：尚未连接" : ConnectionStatus();
+            StackPanel body = new StackPanel();
+
+            Button refreshScreens = WpfUi.CompactButton(theme, "刷新本机屏幕");
+            refreshScreens.Click += delegate { arranger.RefreshScreens(); };
+
+            arranger.Configure(initialRemotePosition, remoteScreenWidth, remoteScreenHeight, initialEdge);
+            Border canvasFrame = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(1),
+                ClipToBounds = true,
+                Child = arranger
+            };
+            body.Children.Add(canvasFrame);
+
+            // 图例条
+            StackPanel legend = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(2, 10, 0, 2)
+            };
+            legend.Children.Add(BuildLegendItem(WpfUi.WindowsLogo(12, Color.FromRgb(59, 130, 246)), "本机屏幕（跟随系统）"));
+            legend.Children.Add(BuildLegendItem(WpfUi.UbuntuLogo(14, Color.FromRgb(249, 115, 22)), "Ubuntu（拖动贴边）"));
+            legend.Children.Add(BuildLegendDot(Color.FromRgb(16, 185, 129), "绿色共享边可切换"));
+            body.Children.Add(legend);
+
+            edgeSwitchToggle.IsOn = edgeSwitch;
+            edgeSwitchToggle.Toggled += delegate
+            {
+                edgeSwitch = edgeSwitchToggle.IsOn;
+                arranger.Opacity = edgeSwitch ? 1.0 : 0.45;
+            };
+            arranger.Opacity = edgeSwitch ? 1.0 : 0.45;
+            body.Children.Add(WpfUi.SettingToggleRow(theme, edgeSwitchToggle,
+                "启用边缘切屏", "指针推出绿色接壤边段即切换过去，本机多屏内部接缝照常通行", true));
+
+            return WpfUi.SectionCard(theme, "屏幕排列", "多屏感知", WpfUi.IconMonitor, refreshScreens, body);
         }
 
-        private UIElement BuildLinkRow()
+        private UIElement BuildLegendItem(UIElement icon, string text)
         {
-            Grid row = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition());
+            StackPanel item = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 16, 0)
+            };
+            FrameworkElement fe = icon as FrameworkElement;
+            if (fe != null)
+            {
+                fe.VerticalAlignment = VerticalAlignment.Center;
+                fe.Margin = new Thickness(0, 0, 6, 0);
+            }
+            item.Children.Add(icon);
+            item.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(theme.Muted),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            return item;
+        }
+
+        private UIElement BuildLegendDot(Color color, string text)
+        {
+            return BuildLegendItem(new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = new SolidColorBrush(color)
+            }, text);
+        }
+
+        private UIElement BuildInputAndReverseCard()
+        {
+            StackPanel body = new StackPanel();
 
             linkSwitch.IsOn = linkMouse;
             linkSwitch.Toggled += delegate
@@ -564,81 +888,379 @@ namespace TypeBridgeApp
                 mouseCapture.IsEnabled = !linkMouse;
                 mouseCapture.Opacity = linkMouse ? 0.45 : 1.0;
             };
-            row.Children.Add(linkSwitch);
-
-            TextBlock text = new TextBlock
-            {
-                Text = "键盘和鼠标一起切换",
-                FontSize = 14,
-                Foreground = new SolidColorBrush(Ink),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0)
-            };
-            Grid.SetColumn(text, 1);
-            row.Children.Add(text);
-
             mouseCapture.IsEnabled = !linkMouse;
             mouseCapture.Opacity = linkMouse ? 0.45 : 1.0;
+
+            body.Children.Add(WpfUi.SettingToggleRow(theme, linkSwitch,
+                "键盘和鼠标一起切换", "联动模式下使用同一个快捷键同时切换键鼠；取消后可各自独立切换", false));
+
+            body.Children.Add(new Border
+            {
+                Height = 1,
+                Background = new SolidColorBrush(theme.Divider),
+                Margin = new Thickness(0, 12, 0, 12)
+            });
+
+            body.Children.Add(BuildHotkeyRow("键盘切换快捷键", "同时也是联动模式总开关", kbCapture));
+            body.Children.Add(BuildHotkeyRow("鼠标独立快捷键", "取消联动后生效，可单独保留鼠标在 Windows", mouseCapture));
+
+            reverseSwitch.IsOn = reverseEnable;
+            reverseSwitch.Toggled += delegate { reverseEnable = reverseSwitch.IsOn; };
+            body.Children.Add(WpfUi.SettingToggleRow(theme, reverseSwitch,
+                "允许 Ubuntu 用它的键鼠操作这台电脑（双向共享）",
+                "在 Ubuntu 上按 Ctrl+Alt+U 或推出共享边即可接管本机；本机按 " + KeyboardHotkey + " 随时收回，两边不会互抢",
+                true));
+
+            body.Children.Add(Note("快捷键需含 Ctrl / Alt / Shift 之一，也可单独按 ScrollLock / Pause / Menu 捕获。"));
+
+            return WpfUi.SectionCard(theme, "键鼠与切换", null, WpfUi.IconKeyboard, null, body);
+        }
+
+        private UIElement BuildHotkeyRow(string title, string detail, HotkeyCapture capture)
+        {
+            Grid row = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel text = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 16, 0)
+            };
+            text.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(theme.Ink)
+            });
+            text.Children.Add(new TextBlock
+            {
+                Text = detail,
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(theme.Muted),
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            row.Children.Add(text);
+
+            capture.MinWidth = 176;
+            capture.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(capture, 1);
+            row.Children.Add(capture);
             return row;
+        }
+
+        private UIElement BuildDiagnosticsCard()
+        {
+            StackPanel body = new StackPanel();
+
+            Button export = WpfUi.CompactButton(theme, "导出诊断日志…");
+            export.Click += delegate { Diagnostics.ExportDialog(this, DiagnosticSnapshot); };
+
+            routeText.FontSize = 12.5;
+            routeText.Foreground = new SolidColorBrush(theme.Ink);
+            routeText.TextWrapping = TextWrapping.Wrap;
+
+            Border routeBox = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(theme.InsetBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(14, 11, 14, 11),
+                Child = routeText
+            };
+            body.Children.Add(routeBox);
+            body.Children.Add(Note("日志自动记录连接、切换、异常与延迟，不包含输入正文或剪贴板正文。跨机排查时请导出两端 ZIP 并注明时间。"));
+
+            return WpfUi.SectionCard(theme, "当前通道与诊断日志", null, WpfUi.IconActivity, export, body);
+        }
+
+        private UIElement BuildFileCard()
+        {
+            StackPanel body = new StackPanel();
+
+            body.Children.Add(Label("从 Ubuntu 收到的文件保存到"));
+            Grid recvRow = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            recvRow.ColumnDefinitions.Add(new ColumnDefinition());
+            recvRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            recvBox.Text = RecvDir;
+            recvRow.Children.Add(Field(recvBox));
+
+            Button browse = SecondaryButton("浏览…");
+            browse.Margin = new Thickness(8, 0, 0, 0);
+            browse.Click += delegate
+            {
+                using (System.Windows.Forms.FolderBrowserDialog dialog = new System.Windows.Forms.FolderBrowserDialog())
+                {
+                    dialog.Description = "选择从 Ubuntu 收到的文件保存位置";
+                    if (recvBox.Text.Length > 0 && System.IO.Directory.Exists(recvBox.Text))
+                        dialog.SelectedPath = recvBox.Text;
+                    if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                        recvBox.Text = dialog.SelectedPath;
+                }
+            };
+            Grid.SetColumn(browse, 1);
+            recvRow.Children.Add(browse);
+            body.Children.Add(recvRow);
+
+            body.Children.Add(Label("发送到 Ubuntu 的目录（留空 = Ubuntu 桌面）"));
+            remoteBox.Text = RemoteDir;
+            body.Children.Add(Field(remoteBox));
+
+            return WpfUi.SectionCard(theme, "文件路径", null, WpfUi.IconFolder, null, body);
+        }
+
+        private UIElement BuildStartupCard()
+        {
+            StackPanel body = new StackPanel();
+
+            // 托盘左键点击行为
+            Grid trayRow = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+            trayRow.ColumnDefinitions.Add(new ColumnDefinition());
+            trayRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel trayText = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 16, 0)
+            };
+            trayText.Children.Add(new TextBlock
+            {
+                Text = "点击托盘图标行为",
+                FontSize = 13.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(theme.Ink)
+            });
+            trayText.Children.Add(new TextBlock
+            {
+                Text = "设置左键点击托盘图标时默认执行的操作（右键始终打开菜单）",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(theme.Muted),
+                Margin = new Thickness(0, 3, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
+            trayRow.Children.Add(trayText);
+
+            trayClickChoice.SecondSelected = trayClickOpensSettings;
+            trayClickChoice.Changed += delegate { trayClickOpensSettings = trayClickChoice.SecondSelected; };
+            Grid.SetColumn(trayClickChoice, 1);
+            trayRow.Children.Add(trayClickChoice);
+            body.Children.Add(trayRow);
+
+            autoStartSwitch.IsOn = autoStart;
+            autoStartAdminSwitch.IsOn = autoStartAsAdmin;
+            SyncAdminSwitchState();
+
+            autoStartSwitch.Toggled += delegate
+            {
+                autoStart = autoStartSwitch.IsOn;
+                if (!autoStart && autoStartAsAdmin)
+                {
+                    autoStartAsAdmin = false;
+                    autoStartAdminSwitch.IsOn = false;
+                }
+                SyncAdminSwitchState();
+            };
+
+            autoStartAdminSwitch.Toggled += delegate
+            {
+                autoStartAsAdmin = autoStartAdminSwitch.IsOn;
+                if (autoStartAsAdmin && !autoStart)
+                {
+                    autoStart = true;
+                    autoStartSwitch.IsOn = true;
+                }
+                SyncAdminSwitchState();
+            };
+
+            body.Children.Add(WpfUi.SettingToggleRow(theme, autoStartSwitch,
+                "开机自动启动", "登录 Windows 后自动在托盘运行，不用每次手动打开", true));
+
+            body.Children.Add(WpfUi.SettingToggleRow(theme, autoStartAdminSwitch,
+                "以管理员权限开机自启", "通过 Windows 计划任务免 UAC 弹窗提权自启，兼容管理员终端与游戏窗口（保存时需授权一次）", true));
+
+            desktopShortcutSwitch.IsOn = desktopShortcut;
+            desktopShortcutSwitch.Toggled += delegate { desktopShortcut = desktopShortcutSwitch.IsOn; };
+            body.Children.Add(WpfUi.SettingToggleRow(theme, desktopShortcutSwitch,
+                "桌面快捷方式", "在桌面放置一个 TypeBridge 图标", true));
+
+            startMenuSwitch.IsOn = startMenuShortcut;
+            startMenuSwitch.Toggled += delegate { startMenuShortcut = startMenuSwitch.IsOn; };
+            body.Children.Add(WpfUi.SettingToggleRow(theme, startMenuSwitch,
+                "开始菜单快捷方式", "在开始菜单和应用列表里显示 TypeBridge", true));
+
+            string integrationTarget = integration != null
+                ? integration.ExecutablePath : WindowsInstall.CurrentExecutable;
+            string statusMsg = integration != null && integration.Installed
+                ? "当前已安装到 " + integration.InstallDirectory
+                : "当前为免安装运行（" + integrationTarget + "）；如需固定目录，请运行 TypeBridgeSetup.exe";
+
+            Border infoStrip = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(theme.InsetBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 14, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = statusMsg,
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(theme.Muted),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            body.Children.Add(infoStrip);
+
+            return WpfUi.SectionCard(theme, "托盘与系统集成", null, WpfUi.IconRocket, null, body);
+        }
+
+        private void SyncAdminSwitchState()
+        {
+            autoStartAdminSwitch.IsEnabled = autoStart;
+            autoStartAdminSwitch.Opacity = autoStart ? 1.0 : 0.45;
         }
 
         private UIElement BuildFooter()
         {
-            Grid footer = new Grid { Margin = new Thickness(22, 10, 22, 18) };
+            Border bar = new Border
+            {
+                Background = new SolidColorBrush(theme.FooterBg),
+                BorderBrush = new SolidColorBrush(theme.Border),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(26, 12, 24, 12)
+            };
+
+            Grid footer = new Grid();
             footer.ColumnDefinitions.Add(new ColumnDefinition());
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Grid statusHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            footerHint = new TextBlock
+            {
+                Text = "保存设置后立即生效，并重新探测最快通道",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(theme.Muted),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            statusHost.Children.Add(footerHint);
+
+            errorText.Foreground = new SolidColorBrush(theme.Danger);
+            errorText.FontSize = 12;
+            errorText.FontWeight = FontWeights.Medium;
+            errorText.TextWrapping = TextWrapping.Wrap;
+
+            errorBanner = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Background = new SolidColorBrush(theme.DangerSoft),
+                BorderBrush = new SolidColorBrush(theme.DangerSoftBorder),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 6, 10, 6),
+                Visibility = Visibility.Collapsed,
+                Child = errorText
+            };
+            statusHost.Children.Add(errorBanner);
+            footer.Children.Add(statusHost);
 
             Button cancel = SecondaryButton("取消");
-            cancel.Width = 96;
-            cancel.HorizontalAlignment = HorizontalAlignment.Right;
+            cancel.Width = 92;
             cancel.Click += delegate { DialogResult = false; Close(); };
+            Grid.SetColumn(cancel, 1);
+            footer.Children.Add(cancel);
 
             Button save = PrimaryButton("保存");
-            save.Width = 96;
-            save.Click += delegate { Save(); };
+            save.Width = 104;
             save.Margin = new Thickness(10, 0, 0, 0);
-
-            footer.Children.Add(cancel);
-            Grid.SetColumn(cancel, 0);
-            Grid.SetColumn(save, 1);
-            footer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            save.Click += delegate { Save(); };
+            Grid.SetColumn(save, 2);
             footer.Children.Add(save);
-            return footer;
+
+            bar.Child = footer;
+            return bar;
+        }
+
+        // ---------- 状态刷新 ----------
+
+        private void RefreshConnectionStatus()
+        {
+            string summary = ConnectionStatus == null ? "控制通道：尚未连接" : ConnectionStatus();
+            routeText.Text = summary;
+            if (sidebarStatusDot == null || sidebarStatusTitle == null || sidebarStatusSub == null)
+                return;
+
+            bool connected = !string.IsNullOrEmpty(summary)
+                && summary.IndexOf("尚未连接", StringComparison.Ordinal) < 0
+                && summary.IndexOf("未连接", StringComparison.Ordinal) < 0;
+
+            if (connected)
+            {
+                sidebarStatusDot.Fill = new SolidColorBrush(theme.Success);
+                sidebarStatusTitle.Text = "已连接 Ubuntu";
+                string firstLine = summary.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                int colon = firstLine.LastIndexOf("：", StringComparison.Ordinal);
+                sidebarStatusSub.Text = colon >= 0 && colon + 1 < firstLine.Length
+                    ? firstLine.Substring(colon + 1).Trim()
+                    : firstLine;
+            }
+            else
+            {
+                sidebarStatusDot.Fill = new SolidColorBrush(theme.Warning);
+                sidebarStatusTitle.Text = "等待连接";
+                sidebarStatusSub.Text = "正在自动重连…";
+            }
+        }
+
+        private static bool TryParseOffset(string text, out double x, out double y)
+        {
+            x = 0;
+            y = 0;
+            if (string.IsNullOrEmpty(text))
+                return false;
+            string[] parts = text.Split(',');
+            if (parts.Length != 2)
+                return false;
+            return double.TryParse(parts[0].Trim(), out x)
+                && double.TryParse(parts[1].Trim(), out y);
         }
 
         // ---------- 保存 ----------
 
         private void Save()
         {
-            errorText.Visibility = Visibility.Collapsed;
+            ClearError();
 
             string newHost = hostBox.Text.Trim();
-            if (newHost.Length == 0) { Fail("请输入 Ubuntu 地址"); return; }
+            if (newHost.Length == 0) { Fail("请输入 Ubuntu 地址"); ScrollToSection(0); return; }
 
             int newPort;
             if (!int.TryParse(portBox.Text.Trim(), out newPort) || newPort < 1 || newPort > 65535)
-            { Fail("端口必须是 1 到 65535 之间的数字"); return; }
+            { Fail("端口必须是 1 到 65535 之间的数字"); ScrollToSection(0); return; }
 
             Hotkey newKeyboard = kbCapture.Value;
             if (newKeyboard == null || !newKeyboard.IsValidHotkey)
-            { Fail("键盘快捷键需要至少一个修饰键（Ctrl / Alt / Shift），或使用 ScrollLock / Pause / Menu 这类无冲突整键"); return; }
+            { Fail("键盘快捷键需要至少一个修饰键（Ctrl / Alt / Shift），或使用 ScrollLock / Pause / Menu"); ScrollToSection(2); return; }
 
             Hotkey newMouse = mouseCapture.Value ?? Hotkey.DefaultMouse();
             if (!newMouse.IsValidHotkey)
-            { Fail("鼠标快捷键需要至少一个修饰键（Ctrl / Alt / Shift），或使用 ScrollLock / Pause / Menu 这类无冲突整键"); return; }
+            { Fail("鼠标快捷键需要至少一个修饰键（Ctrl / Alt / Shift），或使用 ScrollLock / Pause / Menu"); ScrollToSection(2); return; }
             if (!linkMouse && newKeyboard.Key == newMouse.Key
                 && newKeyboard.Ctrl == newMouse.Ctrl && newKeyboard.Alt == newMouse.Alt
                 && newKeyboard.Shift == newMouse.Shift && newKeyboard.Win == newMouse.Win)
-            { Fail("键盘和鼠标快捷键不能相同，分开切换时鼠标快捷键会失效"); return; }
+            { Fail("键盘和鼠标快捷键不能相同，分开切换时鼠标快捷键会失效"); ScrollToSection(2); return; }
 
-            // 开机自启和快捷方式是系统状态，不进 ini；在这里应用，失败就把窗口留在原地让用户改
             string exePath = integration != null && !string.IsNullOrEmpty(integration.ExecutablePath)
                 ? integration.ExecutablePath : WindowsInstall.CurrentExecutable;
             string integrationError;
-            if (!WindowsInstall.ApplySettings(exePath, autoStart, startMenuShortcut, desktopShortcut,
+            if (!WindowsInstall.ApplySettings(exePath, autoStart, autoStartAsAdmin, startMenuShortcut, desktopShortcut,
                     WindowsInstall.LayoutFor(exePath), out integrationError))
             {
                 Fail("无法更新开机启动或快捷方式：" + integrationError);
+                ScrollToSection(5);
                 return;
             }
 
@@ -652,63 +1274,59 @@ namespace TypeBridgeApp
             Close();
         }
 
+        private void ClearError()
+        {
+            errorText.Visibility = Visibility.Collapsed;
+            if (errorBanner != null) errorBanner.Visibility = Visibility.Collapsed;
+            if (footerHint != null) footerHint.Visibility = Visibility.Visible;
+        }
+
         private void Fail(string message)
         {
             errorText.Text = message;
             errorText.Visibility = Visibility.Visible;
+            if (errorBanner != null) errorBanner.Visibility = Visibility.Visible;
+            if (footerHint != null) footerHint.Visibility = Visibility.Collapsed;
         }
 
-        // ---------- 控件工厂（共用实现见 WpfUi） ----------
+        // ---------- 控件工厂（接入当前主题） ----------
 
-        private static UIElement ToggleRow(Switch toggle, string title, string detail)
+        private TextBlock Label(string text)
         {
-            return WpfUi.ToggleRow(toggle, title, detail);
+            return WpfUi.Label(theme, text);
         }
 
-        private static UIElement Card(string title, StackPanel body)
+        private TextBlock Note(string text)
         {
-            return WpfUi.Card(title, body);
+            return WpfUi.Note(theme, text);
         }
 
-        private static TextBlock Label(string text)
+        private UIElement Field(TextBox box)
         {
-            return WpfUi.Label(text);
+            return WpfUi.Field(theme, box);
         }
 
-        private static TextBlock Note(string text)
+        private Button SecondaryButton(string text)
         {
-            return WpfUi.Note(text);
+            return WpfUi.SecondaryButton(theme, text);
         }
 
-        private static UIElement Field(TextBox box)
+        private Button PrimaryButton(string text)
         {
-            return WpfUi.Field(box);
-        }
-
-        private static UIElement Row(string label, UIElement control, double labelWidth)
-        {
-            return WpfUi.Row(label, control, labelWidth);
-        }
-
-        private static Button SecondaryButton(string text)
-        {
-            return WpfUi.SecondaryButton(text);
-        }
-
-        private static Button PrimaryButton(string text)
-        {
-            return WpfUi.PrimaryButton(text);
+            return WpfUi.PrimaryButton(theme, text);
         }
 
         // ---------- 内部控件 ----------
 
-        /// <summary>按键捕获框：点进去按组合键即可。</summary>
+        /// <summary>按键捕获框：键帽胶囊样式，点击后按组合键即可。</summary>
         private sealed class HotkeyCapture : Border
         {
+            private readonly WpfUi.Palette theme;
             private readonly TextBlock text = new TextBlock
             {
                 FontSize = 13,
-                Foreground = new SolidColorBrush(Ink),
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
@@ -717,25 +1335,31 @@ namespace TypeBridgeApp
             {
                 set
                 {
-                    BorderBrush = new SolidColorBrush(value ? Accent : Color.FromRgb(226, 233, 245));
-                    BorderThickness = new Thickness(value ? 1.6 : 1);
+                    BorderBrush = new SolidColorBrush(value ? theme.Accent : theme.FieldBorder);
+                    Background = new SolidColorBrush(value ? theme.AccentSoft : theme.InsetBg);
+                    BorderThickness = new Thickness(value ? 1.5 : 1);
+                    if (value)
+                        text.Text = "请按下组合键…";
+                    else
+                        Refresh();
                 }
             }
 
-            internal HotkeyCapture(Action<HotkeyCapture> activate)
+            internal HotkeyCapture(WpfUi.Palette palette, Action<HotkeyCapture> activate)
             {
-                CornerRadius = new CornerRadius(9);
-                Background = new SolidColorBrush(FieldBg);
+                theme = palette;
+                CornerRadius = new CornerRadius(8);
+                Background = new SolidColorBrush(theme.InsetBg);
                 BorderThickness = new Thickness(1);
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 233, 245));
-                Padding = new Thickness(10, 7, 10, 7);
+                BorderBrush = new SolidColorBrush(theme.FieldBorder);
+                Padding = new Thickness(14, 7, 14, 7);
+                MinHeight = 34;
                 Cursor = Cursors.Hand;
                 Child = text;
 
                 MouseLeftButtonDown += delegate
                 {
                     if (activate != null) activate(this);
-                    if (Value == null) text.Text = "按下组合键…";
                 };
             }
 
@@ -748,20 +1372,21 @@ namespace TypeBridgeApp
             private void Refresh()
             {
                 text.Text = Value == null ? "未设置" : Value.ToString();
-                text.Foreground = new SolidColorBrush(Value == null ? Sub : Ink);
+                text.Foreground = new SolidColorBrush(Value == null ? theme.Muted : theme.Ink);
             }
-
         }
 
         /// <summary>Real local monitors plus one draggable Ubuntu display, in desktop coordinates.</summary>
         private sealed class ScreenArranger : Canvas
         {
-            private const double CanvasH = 300, Padding = 28;
+            private const double CanvasH = 290, Padding = 28;
+            private readonly WpfUi.Palette theme;
             private System.Drawing.Rectangle[] locals = new System.Drawing.Rectangle[0];
             private System.Drawing.Size remoteSize = new System.Drawing.Size(1920, 1080);
             private System.Drawing.Point remotePosition;
             private string preferredEdge = "right";
-            private readonly Border ubuntu = MakeBox("Ubuntu", true);
+            private readonly Border ubuntu;
+            private TextBlock ubuntuResolutionText;
             private readonly List<Border> localBoxes = new List<Border>();
             private readonly List<Line> portalLines = new List<Line>();
             private bool dragging;
@@ -786,13 +1411,15 @@ namespace TypeBridgeApp
             internal string PositionText { get { return ScreenLayout.PositionText(remotePosition); } }
             internal bool IsDragging { get { return dragging; } }
             internal ScreenLayout Model { get { return new ScreenLayout(locals, new System.Drawing.Rectangle(remotePosition, remoteSize)); } }
-            private double ViewWidth { get { return ActualWidth > 1 ? ActualWidth : 440; } }
+            private double ViewWidth { get { return ActualWidth > 1 ? ActualWidth : 540; } }
 
-            internal ScreenArranger()
+            internal ScreenArranger(WpfUi.Palette palette)
             {
+                theme = palette;
+                ubuntu = MakeBox(remoteSize.Width + " × " + remoteSize.Height, true, out ubuntuResolutionText);
                 Height = CanvasH;
                 MinWidth = 300;
-                Background = new SolidColorBrush(Color.FromRgb(237, 242, 250));
+                Background = CreateGridBrush(theme);
                 ClipToBounds = true;
                 Children.Add(ubuntu);
                 LostMouseCapture += delegate
@@ -810,6 +1437,25 @@ namespace TypeBridgeApp
                 Unloaded += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged; };
             }
 
+            private static Brush CreateGridBrush(WpfUi.Palette palette)
+            {
+                Color baseColor = palette.IsDark ? Color.FromRgb(14, 20, 33) : Color.FromRgb(237, 242, 248);
+                Color dotColor = palette.IsDark ? Color.FromArgb(40, 148, 163, 184) : Color.FromArgb(55, 100, 116, 139);
+
+                DrawingGroup group = new DrawingGroup();
+                group.Children.Add(new GeometryDrawing(
+                    new SolidColorBrush(baseColor), null, new RectangleGeometry(new Rect(0, 0, 18, 18))));
+                group.Children.Add(new GeometryDrawing(
+                    new SolidColorBrush(dotColor), null, new EllipseGeometry(new Point(9, 9), 1.0, 1.0)));
+
+                return new DrawingBrush(group)
+                {
+                    TileMode = TileMode.Tile,
+                    Viewport = new Rect(0, 0, 18, 18),
+                    ViewportUnits = BrushMappingMode.Absolute
+                };
+            }
+
             private void DisplayChanged(object sender, EventArgs args)
             {
                 Dispatcher.BeginInvoke(new Action(delegate { if (IsLoaded) RefreshScreens(); }));
@@ -818,6 +1464,8 @@ namespace TypeBridgeApp
             internal void Configure(string position, int width, int height, string edge)
             {
                 remoteSize = new System.Drawing.Size(Math.Max(1, width), Math.Max(1, height));
+                if (ubuntuResolutionText != null)
+                    ubuntuResolutionText.Text = remoteSize.Width + " × " + remoteSize.Height;
                 preferredEdge = NormalizeEdge(edge);
                 locals = ScreenLayout.CurrentScreens();
                 if (!ScreenLayout.TryPosition(position, out remotePosition))
@@ -836,8 +1484,12 @@ namespace TypeBridgeApp
                 foreach (System.Drawing.Rectangle rectangle in locals)
                 {
                     number++;
-                    Border box = MakeBox(rectangle == primary ? "本机主屏" : "本机扩展屏 " + number, false);
-                    box.ToolTip = rectangle.Width + " × " + rectangle.Height + "  (" + rectangle.X + ", " + rectangle.Y + ")";
+                    string res = rectangle.Width + " × " + rectangle.Height;
+                    string label = rectangle == primary ? "主屏 · " + res : "扩展屏 " + number + " · " + res;
+                    TextBlock unused;
+                    Border box = MakeBox(label, false, out unused);
+                    box.ToolTip = (rectangle == primary ? "Windows 主屏  " : "Windows 扩展屏 " + number + "  ")
+                        + res + "  (" + rectangle.X + ", " + rectangle.Y + ")";
                     localBoxes.Add(box);
                     Children.Add(box);
                 }
@@ -848,7 +1500,7 @@ namespace TypeBridgeApp
             protected override Size MeasureOverride(Size constraint)
             {
                 base.MeasureOverride(constraint);
-                return new Size(double.IsInfinity(constraint.Width) ? 440 : constraint.Width, CanvasH);
+                return new Size(double.IsInfinity(constraint.Width) ? 540 : constraint.Width, CanvasH);
             }
 
             internal bool BeginDrag(Point point)
@@ -905,7 +1557,7 @@ namespace TypeBridgeApp
                 }
                 for (int i = 0; i < localBoxes.Count; i++) Place(localBoxes[i], locals[i]);
                 Place(ubuntu, model.Remote);
-                ubuntu.ToolTip = remoteSize.Width + " × " + remoteSize.Height + " · 拖动调整";
+                ubuntu.ToolTip = remoteSize.Width + " × " + remoteSize.Height + " · 按住拖动贴边";
                 foreach (Line line in portalLines) Children.Remove(line);
                 portalLines.Clear();
                 foreach (ScreenPortal portal in model.Portals)
@@ -915,8 +1567,11 @@ namespace TypeBridgeApp
                         : portal.Side == "top" ? portal.Local.Top : portal.Local.Bottom;
                     Line line = new Line
                     {
-                        Stroke = new SolidColorBrush(Color.FromRgb(20, 170, 112)),
-                        StrokeThickness = 4, IsHitTestVisible = false
+                        Stroke = new SolidColorBrush(Color.FromRgb(16, 185, 129)),
+                        StrokeThickness = 5,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        IsHitTestVisible = false
                     };
                     if (portal.Vertical)
                     {
@@ -941,22 +1596,57 @@ namespace TypeBridgeApp
                 SetTop(box, originY + rectangle.Top * scale);
             }
 
-            private static Border MakeBox(string title, bool remote)
+            private static Border MakeBox(string subtitle, bool remote, out TextBlock subtitleText)
             {
-                TextBlock text = new TextBlock
+                StackPanel content = new StackPanel
                 {
-                    Text = title, FontSize = 13, Foreground = Brushes.White,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(6)
+                    Margin = new Thickness(10, 8, 10, 8)
                 };
+
+                UIElement logo = remote
+                    ? WpfUi.UbuntuLogo(34, Colors.White)
+                    : WpfUi.WindowsLogo(28, Colors.White);
+                FrameworkElement logoEl = logo as FrameworkElement;
+                if (logoEl != null)
+                {
+                    logoEl.HorizontalAlignment = HorizontalAlignment.Center;
+                    logoEl.Margin = new Thickness(0, 0, 0, 6);
+                }
+                content.Children.Add(logo);
+
+                subtitleText = new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    TextAlignment = TextAlignment.Center
+                };
+                content.Children.Add(subtitleText);
+
+                Viewbox scaler = new Viewbox
+                {
+                    Stretch = Stretch.Uniform,
+                    StretchDirection = StretchDirection.DownOnly,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = content
+                };
+
+                LinearGradientBrush fill = remote
+                    ? new LinearGradientBrush(Color.FromRgb(249, 115, 22), Color.FromRgb(194, 65, 12), 90)
+                    : new LinearGradientBrush(Color.FromRgb(59, 130, 246), Color.FromRgb(29, 78, 216), 90);
+
                 return new Border
                 {
-                    Background = new LinearGradientBrush(remote ? Color.FromRgb(232, 99, 51) : Color.FromRgb(70, 134, 224),
-                        remote ? Color.FromRgb(176, 60, 30) : Color.FromRgb(37, 80, 150), 90),
-                    BorderBrush = Brushes.White, BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(5), Child = text,
+                    Background = fill,
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                    BorderThickness = new Thickness(1.2),
+                    CornerRadius = new CornerRadius(9),
+                    Child = scaler,
                     Cursor = remote ? Cursors.SizeAll : Cursors.Arrow
                 };
             }

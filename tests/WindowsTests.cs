@@ -198,10 +198,77 @@ namespace TypeBridgeApp
                         layout.ExecutablePath, layout.RunKeyPath, layout.ValueName),
                     "autostart can be turned off");
 
-                // 卸载只清自己放进去的文件，用户目录里的其他文件必须留下
-                File.WriteAllText(Path.Combine(layout.InstallDir, "keep.txt"), "user data");
-                Check(WindowsInstall.Uninstall(layout, sourceExe, out error),
-                    "uninstall: " + error);
+                // ---- 管理员计划任务开机自启 ----
+                string sampleExe = @"C:\Apps\Type & Bridge\TypeBridge.exe";
+                string sampleXml = WindowsInstall.BuildAdminTaskXml(sampleExe, @"HOST\Tester & Admin");
+                Check(sampleXml.Contains("<RunLevel>HighestAvailable</RunLevel>"), "admin task requests highest privilege");
+                Check(sampleXml.Contains("--autostart"), "admin task passes --autostart");
+                Check(sampleXml.Contains("&amp;"), "admin task XML escapes special characters");
+                Check(WindowsInstall.ParseTaskExecutable(sampleXml) == sampleExe, "admin task executable round trips");
+
+                layout.AdminTaskName = "TypeBridgeTestTask-" + Guid.NewGuid().ToString("N");
+                WindowsInstall.TaskQueryDelegate origQuery = WindowsInstall.QueryTaskXml;
+                WindowsInstall.TaskCreateDelegate origCreate = WindowsInstall.CreateTaskFromXml;
+                WindowsInstall.TaskDeleteDelegate origDelete = WindowsInstall.DeleteTask;
+                Dictionary<string, string> fakeTasks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                WindowsInstall.QueryTaskXml = delegate(string name)
+                {
+                    string val;
+                    return fakeTasks.TryGetValue(name, out val) ? val : null;
+                };
+                WindowsInstall.CreateTaskFromXml = delegate(string name, string xml, out string err)
+                {
+                    err = null;
+                    fakeTasks[name] = xml;
+                    return true;
+                };
+                WindowsInstall.DeleteTask = delegate(string name, out string err)
+                {
+                    err = null;
+                    fakeTasks.Remove(name);
+                    return true;
+                };
+                try
+                {
+                    // 普通自启 -> 管理员自启（应清理 Run 键）
+                    Check(WindowsInstall.SetAutoStartMode(layout.ExecutablePath, true, false, layout, out error),
+                        "enable normal autostart: " + error);
+                    Check(WindowsInstall.IsAutoStartFor(layout.ExecutablePath, layout.RunKeyPath, layout.ValueName),
+                        "normal Run key created");
+                    Check(WindowsInstall.SetAutoStartMode(layout.ExecutablePath, true, true, layout, out error),
+                        "upgrade to admin autostart: " + error);
+                    Check(WindowsInstall.ReadAutoStart(layout.RunKeyPath, layout.ValueName) == null,
+                        "upgrading to admin autostart clears Run key");
+                    Check(WindowsInstall.IsAdminAutoStartFor(layout.ExecutablePath, layout.AdminTaskName),
+                        "admin task created for installed exe");
+                    IntegrationState adminState = WindowsInstall.ReadState(layout.ExecutablePath, layout);
+                    Check(adminState.AutoStart && adminState.AutoStartAsAdmin,
+                        "ReadState reflects admin autostart");
+
+                    // 管理员自启 -> 普通自启（应删除计划任务）
+                    Check(WindowsInstall.SetAutoStartMode(layout.ExecutablePath, true, false, layout, out error),
+                        "downgrade to normal autostart: " + error);
+                    Check(!WindowsInstall.IsAdminAutoStartFor(layout.ExecutablePath, layout.AdminTaskName),
+                        "downgrading to normal autostart removes admin task");
+                    Check(WindowsInstall.IsAutoStartFor(layout.ExecutablePath, layout.RunKeyPath, layout.ValueName),
+                        "normal Run key restored");
+
+                    // 再次启用管理员自启并验证卸载清理（同时保留用户无关文件）
+                    File.WriteAllText(Path.Combine(layout.InstallDir, "keep.txt"), "user data");
+                    Check(WindowsInstall.SetAutoStartMode(layout.ExecutablePath, true, true, layout, out error),
+                        "re-enable admin autostart: " + error);
+                    Check(WindowsInstall.Uninstall(layout, sourceExe, out error),
+                        "uninstall: " + error);
+                    Check(!WindowsInstall.IsAdminAutoStartFor(layout.ExecutablePath, layout.AdminTaskName),
+                        "uninstall removes admin task");
+                }
+                finally
+                {
+                    WindowsInstall.QueryTaskXml = origQuery;
+                    WindowsInstall.CreateTaskFromXml = origCreate;
+                    WindowsInstall.DeleteTask = origDelete;
+                }
+
                 Check(!File.Exists(layout.ExecutablePath), "uninstall removes executable");
                 Check(File.Exists(Path.Combine(layout.InstallDir, "keep.txt")),
                     "uninstall keeps unrelated files");
