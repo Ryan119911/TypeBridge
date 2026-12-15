@@ -1,4 +1,4 @@
 ﻿using System.Reflection;
 
 // 主程序和安装程序共用同一个版本号；发版时 CI 会按 tag 改这一行。
-[assembly: AssemblyVersion("3.9.0.0")]
+[assembly: AssemblyVersion("3.9.1.0")]

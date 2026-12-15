@@ -11,7 +11,7 @@ TypeBridge 让 Windows 上的输入直接进入 Ubuntu 当前窗口：键盘、�
 [![Build TypeBridge](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml/badge.svg)](https://github.com/Ryan119911/TypeBridge/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/Ryan119911/TypeBridge)](https://github.com/Ryan119911/TypeBridge/releases)
 
-**推荐下载 [3.9.0 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.9.0)**。本版全面重构 Windows / Ubuntu 双端现代 Fluent 界面（自适应系统深浅色），在屏幕排列中引入 Windows / Ubuntu 系统标志，并新增**以管理员权限开机自启**与**单击托盘打开设置**选项。[查看完整更新说明](docs/releases/v3.9.0.md)。
+**推荐下载 [3.9.1 正式版](https://github.com/Ryan119911/TypeBridge/releases/tag/v3.9.1)**。Windows 和 Ubuntu 现可在后台检查正式版更新，并在托盘中显示下载入口。使用 3.9.0 或更早版本的用户需要先手动升级一次。[查看更新说明](docs/releases/v3.9.1.md)。
 
 ## 适合谁用
 
@@ -84,7 +84,7 @@ Ubuntu 的位置保存在 `typebridge.ini` 的 `ubuntu_position=x,y`（Windows �
 - 键盘与鼠标可**联动**（一个键一起切），也可**分开**（两个快捷键各管一边，适合鼠标在 Windows 查资料、键盘在 Ubuntu 输入）。
 - **安装版**：独立的 `TypeBridgeSetup.exe` 会把程序装到固定目录并自动注册开始菜单，桌面快捷方式和开机自启可在安装时勾选；装好后也能在设置页「开机与快捷方式」里随时改。
 
-## 软件更新提示（下一版本）
+## 软件更新提示（自 3.9.1 起）
 
 Windows 托盘程序（含开机自启）和 Ubuntu 常驻服务在启动约 15 秒后自动检查 GitHub 最新正式版，运行期间每 6 小时再检查。同一新版本在一次运行中自动通知一次；通知不抢焦点，不会自动下载、安装或重启。断网或 GitHub 暂时不可达时不影响键鼠共享。
 
@@ -112,10 +112,10 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 ### 下载
 
-- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/TypeBridgeSetup.exe)（自动注册开始菜单）
-- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/TypeBridge.exe)（单文件直接运行）
-- **Ubuntu 推荐 DEB**：[typebridge_3.9.0_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/typebridge_3.9.0_all.deb)
-- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.0/SHA256SUMS.txt)
+- **Windows 推荐安装版**：[TypeBridgeSetup.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.1/TypeBridgeSetup.exe)（自动注册开始菜单）
+- Windows 免安装：[TypeBridge.exe](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.1/TypeBridge.exe)（单文件直接运行）
+- **Ubuntu 推荐 DEB**：[typebridge_3.9.1_all.deb](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.1/typebridge_3.9.1_all.deb)
+- 校验文件：[SHA256SUMS.txt](https://github.com/Ryan119911/TypeBridge/releases/download/v3.9.1/SHA256SUMS.txt)
 - 最新版本：<https://github.com/Ryan119911/TypeBridge/releases/latest>
 
 每台 Windows 都只连接**你自己填写的 Ubuntu**，项目没有中央服务器。
@@ -136,7 +136,7 @@ Ubuntu 托盘菜单分别显示实际控制连接与文件返回地址。诊断�
 
 如果日志出现 `AyatanaAppIndicator3 不可用`、`AppIndicator3 不可用`，原因是 `Namespace … not available`，随后显示 `回退到 Gtk.StatusIcon`，说明缺少可选的托盘库，程序已尝试兼容回退。服务仍为 `active (running)` 且能正常连接时，这些缺库提示不表示键鼠转发或安装失败；回退路径可能伴随 GTK 弃用警告。能否看到图标还取决于桌面是否提供托盘支持。
 
-DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.9.0_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
+DEB 把 `gir1.2-ayatanaappindicator3-0.1` 列为推荐依赖。使用命令行安装时建议运行 `sudo apt install ./typebridge_3.9.1_all.deb`，让 APT 处理依赖；仅用 `dpkg -i` 或禁用推荐依赖时，可能需要另行安装托盘库：
 
 ```bash
 sudo apt install gir1.2-ayatanaappindicator3-0.1
