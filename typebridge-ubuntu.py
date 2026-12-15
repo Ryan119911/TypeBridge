@@ -1889,28 +1889,33 @@ def _tray_notify(title, body):
     try:
         subprocess.Popen(["notify-send", "-a", "TypeBridge", "-i", "input-keyboard", title, body],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
     except Exception:
         log("%s: %s" % (title, body))
+        return False
 
 
 _NOTIFY_SEEN = {"key": "", "at": 0.0}
 
-_UPDATE = {"release": None, "notified": None, "checker": None}
+_UPDATE = {"release": None, "notified": None, "checker": None, "status": None}
 
 
 def _update_result(result, error, manual):
     if error is not None:
         log("update check failed: " + error)
         if manual:
+            _UPDATE["status"] = "检查更新失败，请重试"
+            refresh_tray()
             _tray_notify("检查更新失败", "无法取得正式版信息，请稍后重试")
         return
     _UPDATE["release"] = result if result["newer"] else None
+    _UPDATE["status"] = None if result["newer"] else "当前已是最新版本"
     refresh_tray()
     if result["newer"]:
         if manual or _UPDATE["notified"] != result["tag"]:
-            _UPDATE["notified"] = result["tag"]
-            _tray_notify("TypeBridge 有新版本 " + result["tag"],
-                         "请从托盘菜单或设置页下载新版；当前连接不受影响。")
+            if _tray_notify("TypeBridge 有新版本 " + result["tag"],
+                            "请从托盘菜单或设置页下载新版；当前连接不受影响。"):
+                _UPDATE["notified"] = result["tag"]
     elif manual:
         _tray_notify("TypeBridge", "当前已是最新版本")
 
@@ -1993,7 +1998,10 @@ def _systemctl_user(action):
 
 def settings_command():
     """设置页可能在 ~/.local/bin（源码安装），也可能在 /usr/bin（deb 安装）。"""
-    for candidate in ("typebridge-ui", "/usr/bin/typebridge-ui",
+    directory = os.path.dirname(os.path.realpath(__file__))
+    for candidate in (os.path.join(directory, "typebridge-ui.py"),
+                      os.path.join(directory, "typebridge-ui"),
+                      "typebridge-ui", "/usr/bin/typebridge-ui",
                       os.path.expanduser("~/.local/bin/typebridge-ui"),
                       os.path.expanduser("~/.local/bin/typebridge-ui.py"),
                       "/usr/lib/typebridge/typebridge-ui.py"):
@@ -2059,6 +2067,10 @@ def _build_tray_menu():
     update = Gtk.MenuItem(label="检查更新…")
     update.connect("activate", _check_updates)
     menu.append(update)
+    if _UPDATE["status"]:
+        update_status = Gtk.MenuItem(label=_UPDATE["status"])
+        update_status.set_sensitive(False)
+        menu.append(update_status)
     if _UPDATE["release"] is not None:
         download = Gtk.MenuItem(label="下载新版本 %s…" % _UPDATE["release"]["tag"])
         download.connect("activate", _open_update_page)

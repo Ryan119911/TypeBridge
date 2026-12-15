@@ -3,12 +3,34 @@ using System.Windows.Forms;
 
 namespace TypeBridgeApp
 {
+    // Only the UI thread changes this state. A click can join a timer request.
+    internal sealed class UpdateCheckState
+    {
+        private bool busy;
+        private bool manualPending;
+
+        internal bool TryStart(bool manual)
+        {
+            manualPending |= manual;
+            if (busy) return false;
+            busy = true;
+            return true;
+        }
+
+        internal bool Finish()
+        {
+            bool showResult = manualPending;
+            busy = manualPending = false;
+            return showResult;
+        }
+    }
+
     internal sealed partial class BridgeApplicationContext
     {
         private readonly Timer updateTimer = new Timer();
         private readonly ToolStripMenuItem updateItem = new ToolStripMenuItem("检查更新...");
         private readonly ToolStripMenuItem updateDownloadItem = new ToolStripMenuItem("打开新版下载页...");
-        private bool updateCheckInProgress;
+        private readonly UpdateCheckState updateCheck = new UpdateCheckState();
         private string notifiedUpdateTag;
         private ReleaseUpdate availableUpdate;
 
@@ -40,12 +62,11 @@ namespace TypeBridgeApp
         private void CheckForUpdates(bool manual)
         {
             if (disposed) return;
-            if (updateCheckInProgress)
+            if (!updateCheck.TryStart(manual))
             {
                 if (manual) ShowTrayTip("检查更新", "正在检查，请稍候…");
                 return;
             }
-            updateCheckInProgress = true;
             updateItem.Text = "正在检查更新…";
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
@@ -58,27 +79,27 @@ namespace TypeBridgeApp
                     hotkeyForm.BeginInvoke(new Action(delegate
                     {
                         if (disposed) return;
-                        updateCheckInProgress = false;
+                        bool showResult = updateCheck.Finish();
                         updateItem.Text = "检查更新...";
                         if (failure != null)
                         {
                             Log.Write("update check failed: " + failure);
-                            if (manual) ShowTrayTip("检查更新失败", "无法取得正式版信息，请稍后重试");
+                            if (showResult) ShowTrayTip("检查更新失败", "无法取得正式版信息，请稍后重试");
                             return;
                         }
                         availableUpdate = result.IsNewer ? result : null;
                         updateDownloadItem.Visible = result.IsNewer;
                         if (!result.IsNewer)
                         {
-                            if (manual) ShowTrayTip("TypeBridge", "当前已是最新版本");
+                            if (showResult) ShowTrayTip("TypeBridge", "当前已是最新版本");
                             return;
                         }
                         updateDownloadItem.Text = "下载新版本 " + result.Tag + "...";
-                        if (!manual && notifiedUpdateTag == result.Tag) return;
+                        if (!showResult && notifiedUpdateTag == result.Tag) return;
                         notifiedUpdateTag = result.Tag;
                         tray.ShowBalloonTip(10000, "TypeBridge 有新版本 " + result.Tag,
                             "点击打开下载页，或从托盘菜单下载。当前连接不受影响。", ToolTipIcon.Info);
-                        if (manual) ShowTrayTip("发现新版本 " + result.Tag, "请在托盘菜单选择「下载新版本」");
+                        if (showResult) ShowTrayTip("发现新版本 " + result.Tag, "请在托盘菜单选择「下载新版本」");
                     }));
                 }
                 catch (InvalidOperationException) { /* UI has exited. */ }

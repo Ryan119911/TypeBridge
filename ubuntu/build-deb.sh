@@ -41,8 +41,8 @@ Priority: optional
 Architecture: all
 Maintainer: Jia <94781150+Ryan119911@users.noreply.github.com>
 Homepage: https://github.com/Ryan119911/TypeBridge
-Depends: python3, python3-gi, gir1.2-gtk-3.0, xdotool
-Recommends: gir1.2-ayatanaappindicator3-0.1, libnotify-bin, ufw, pkexec | policykit-1
+Depends: python3, python3-gi, gir1.2-gtk-3.0, xdotool, libnotify-bin
+Recommends: gir1.2-ayatanaappindicator3-0.1, ufw, pkexec | policykit-1
 Description: Windows to Ubuntu keyboard bridge
  TypeBridge receives keyboard input from the Windows tray client and
  injects it into the focused X11 window on Ubuntu. It ships a GTK

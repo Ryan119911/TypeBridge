@@ -21,6 +21,13 @@ namespace TypeBridgeApp
 
         internal static void Run()
         {
+            UpdateCheckState state = new UpdateCheckState();
+            Check(state.TryStart(false), "start automatic check");
+            Check(!state.TryStart(true), "manual click shares automatic request");
+            Check(!state.TryStart(false), "timer does not overwrite manual request");
+            Check(state.Finish(), "show manual result even when automatic check started first");
+            Check(state.TryStart(false) && !state.Finish(), "next automatic check is silent");
+            Check(state.TryStart(true) && state.Finish(), "manual retry shows result");
             Check(ReleaseUpdate.Parse(Payload("v3.10.0"), "3.9.0.0").IsNewer, "numeric minor comparison");
             Check(!ReleaseUpdate.Parse(Payload("v3.9.0"), "3.9.0.0").IsNewer, "equal assembly version");
             Check(!ReleaseUpdate.Parse(Payload("v3.9.0.0"), "3.9.0").IsNewer, "equal three-part version");
