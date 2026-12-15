@@ -9,6 +9,36 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.request
+
+UPDATE_API = "https://api.github.com/repos/Ryan119911/TypeBridge/releases/latest"
+UPDATE_PAGE = "https://github.com/Ryan119911/TypeBridge/releases/latest"
+
+def check_for_updates(window, manual=False):
+    def worker():
+        try:
+            request = urllib.request.Request(UPDATE_API, headers={"User-Agent": "TypeBridge-Ubuntu"})
+            with urllib.request.urlopen(request, timeout=8) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            latest = str(data.get("tag_name", "")).strip()
+            current = "3.9.0"
+            def version_tuple(value):
+                numbers = re.findall(r"\d+", value)
+                return tuple(int(item) for item in numbers[:3]) if numbers else (0, 0, 0)
+            if version_tuple(latest) <= version_tuple(current):
+                if manual: GLib.idle_add(window.show_message, "当前已是最新版本")
+                return
+            def notify():
+                dialog = Gtk.MessageDialog(transient_for=window, flags=0, message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.YES_NO, text="发现 TypeBridge 新版本 %s" % latest)
+                dialog.format_secondary_text("现在打开下载页面吗？")
+                answer = dialog.run()
+                dialog.destroy()
+                if answer == Gtk.ResponseType.YES: subprocess.Popen(["xdg-open", str(data.get("html_url", UPDATE_PAGE))])
+                return False
+            GLib.idle_add(notify)
+        except Exception as exc:
+            if manual: GLib.idle_add(window.show_message, "检查更新失败：%s" % exc, True)
+    threading.Thread(target=worker, name="TypeBridge-Update", daemon=True).start()
 from datetime import datetime
 from pathlib import Path
 
@@ -317,6 +347,7 @@ class TypeBridgeWindow(Gtk.Window):
         outer.pack_start(self.build_status_card(), False, False, 0)
         outer.pack_start(self.build_address_card(), False, False, 0)
         outer.pack_start(self.build_settings_card(), False, False, 0)
+        outer.pack_start(self.build_update_card(), False, False, 0)
         outer.pack_start(self.build_diagnostics_card(), False, False, 0)
 
         self.message_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -331,6 +362,7 @@ class TypeBridgeWindow(Gtk.Window):
         self.refresh_status()
         self.refresh_addresses()
         GLib.timeout_add_seconds(2, self.refresh_status)
+        check_for_updates(self)
 
     def build_hero_card(self):
         card = make_card("tb-hero")
@@ -475,6 +507,24 @@ class TypeBridgeWindow(Gtk.Window):
         self.update_config_label()
         card.pack_start(fw_row, False, False, 0)
 
+        return card
+
+    def build_update_card(self):
+        card = make_card()
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        heading = Gtk.Label(label="软件更新", xalign=0)
+        heading.get_style_context().add_class("tb-card-title")
+        hint = Gtk.Label(label="启动设置页时自动检查 GitHub 最新正式版，不会自动下载或替换当前程序。", xalign=0)
+        hint.get_style_context().add_class("tb-muted")
+        hint.set_line_wrap(True)
+        text_col.pack_start(heading, False, False, 0)
+        text_col.pack_start(hint, False, False, 0)
+        row.pack_start(text_col, True, True, 0)
+        button = style_button(Gtk.Button(label="检查更新"), "tb-btn-secondary")
+        button.connect("clicked", lambda _button: check_for_updates(self, True))
+        row.pack_end(button, False, False, 0)
+        card.pack_start(row, False, False, 0)
         return card
 
     def build_diagnostics_card(self):
