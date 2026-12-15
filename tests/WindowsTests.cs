@@ -85,6 +85,8 @@ namespace TypeBridgeApp
                 return;
             }
             List<string> lines = new List<string>();
+            try { UpdateChecks.Run(); }
+            catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; return; }
             try { DiagnosticsChecks.Run(); }
             catch (Exception error) { Console.WriteLine(error); Environment.ExitCode = 1; return; }
             try { ScreenLayoutChecks.Geometry(); }

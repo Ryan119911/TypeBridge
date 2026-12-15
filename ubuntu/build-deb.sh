@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${VERSION:-3.9.0}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version: $VERSION" >&2; exit 1; }
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
 
@@ -17,6 +18,7 @@ mkdir -p \
 
 install -m 755 "$ROOT/typebridge-ubuntu.py" "$PKG/usr/lib/typebridge/typebridge-ubuntu.py"
 install -m 644 "$ROOT"/typebridge_*.py "$PKG/usr/lib/typebridge/"
+printf 'VERSION = "%s"\n' "$VERSION" > "$PKG/usr/lib/typebridge/typebridge_version.py"
 install -m 755 "$ROOT/typebridge-drop.py" "$PKG/usr/lib/typebridge/typebridge-drop.py"
 install -m 755 "$ROOT/ubuntu/typebridge-ui.py" "$PKG/usr/lib/typebridge/typebridge-ui.py"
 install -m 755 "$ROOT/ubuntu/typebridge-ui" "$PKG/usr/bin/typebridge-ui"
@@ -39,8 +41,8 @@ Priority: optional
 Architecture: all
 Maintainer: Jia <94781150+Ryan119911@users.noreply.github.com>
 Homepage: https://github.com/Ryan119911/TypeBridge
-Depends: python3, python3-gi, gir1.2-gtk-3.0, xdotool
-Recommends: gir1.2-ayatanaappindicator3-0.1, libnotify-bin, ufw, pkexec | policykit-1
+Depends: python3, python3-gi, gir1.2-gtk-3.0, xdotool, libnotify-bin
+Recommends: gir1.2-ayatanaappindicator3-0.1, ufw, pkexec | policykit-1
 Description: Windows to Ubuntu keyboard bridge
  TypeBridge receives keyboard input from the Windows tray client and
  injects it into the focused X11 window on Ubuntu. It ships a GTK

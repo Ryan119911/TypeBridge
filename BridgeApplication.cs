@@ -36,6 +36,7 @@ namespace TypeBridgeApp
         private DateTime lastHookHealUtc = DateTime.UtcNow;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
 
+
         private TcpClient client;
         private NetworkStream stream;
         private string ip = "127.0.0.1";
@@ -169,6 +170,7 @@ namespace TypeBridgeApp
             toggleItem.Click += delegate { ToggleKeyboardMode(); };
             mouseToggleItem.Click += delegate { ToggleMouseMode(); };
             settingsItem.Text = "设置...";
+
             settingsItem.Click += delegate { ShowSettings(false); };
             administratorItem.Text = AdministratorMode.IsEnabled
                 ? "管理员模式已开启" : "以管理员权限重启（兼容管理员终端）";
@@ -202,6 +204,7 @@ namespace TypeBridgeApp
             trayMenu.Items.Add(openRemoteDirItem);
             trayMenu.Items.Add(dropPadItem);
             trayMenu.Items.Add(settingsItem);
+            InitializeUpdates();
             InitializeDiagnosticsMenu();
             trayMenu.Items.Add(administratorItem);
             trayMenu.Items.Add(integrationSeparator);
@@ -261,7 +264,9 @@ namespace TypeBridgeApp
                 }
             }
             if (!autoStarted)
+            {
                 ShowHotkeyTip();
+            }
             if (!configLoaded)
             {
                 // 首次运行：等消息循环真正跑起来再弹设置窗口。
@@ -996,6 +1001,8 @@ namespace TypeBridgeApp
                 disposed = true;
                 Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
                 connectionTimer.Stop();
+                updateTimer.Stop();
+                updateTimer.Dispose();
                 clipboardTimer.Stop();
                 receiverRunning = false;
                 if (fileListener != null) { try { fileListener.Stop(); } catch { } }

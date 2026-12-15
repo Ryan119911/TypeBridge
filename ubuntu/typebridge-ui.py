@@ -15,6 +15,7 @@ from pathlib import Path
 # The source layout keeps this UI under ubuntu/, while packages put it beside the daemon.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from typebridge_diagnostics import export_diagnostics
+from typebridge_updates import UpdateChecker, VERSION, RELEASES_URL
 
 import gi
 
@@ -297,6 +298,7 @@ class TypeBridgeWindow(Gtk.Window):
         self.active = False
         self.loaded = False
         self.closed = False
+        self.update_checker = UpdateChecker(GLib.idle_add, self.on_update_result)
         self.connect("destroy", self.on_destroy)
 
         header = Gtk.HeaderBar()
@@ -317,6 +319,7 @@ class TypeBridgeWindow(Gtk.Window):
         outer.pack_start(self.build_status_card(), False, False, 0)
         outer.pack_start(self.build_address_card(), False, False, 0)
         outer.pack_start(self.build_settings_card(), False, False, 0)
+        outer.pack_start(self.build_update_card(), False, False, 0)
         outer.pack_start(self.build_diagnostics_card(), False, False, 0)
 
         self.message_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -331,6 +334,7 @@ class TypeBridgeWindow(Gtk.Window):
         self.refresh_status()
         self.refresh_addresses()
         GLib.timeout_add_seconds(2, self.refresh_status)
+        self.update_start_timer = GLib.timeout_add_seconds(1, self.update_checker.check)
 
     def build_hero_card(self):
         card = make_card("tb-hero")
@@ -477,6 +481,46 @@ class TypeBridgeWindow(Gtk.Window):
 
         return card
 
+    def build_update_card(self):
+        card = make_card()
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        heading = Gtk.Label(label="软件更新", xalign=0)
+        heading.get_style_context().add_class("tb-card-title")
+        hint = Gtk.Label(label="当前版本 v%s · 正在检查更新…" % VERSION, xalign=0)
+        self.update_label = hint
+        hint.get_style_context().add_class("tb-muted")
+        hint.set_line_wrap(True)
+        text_col.pack_start(heading, False, False, 0)
+        text_col.pack_start(hint, False, False, 0)
+        row.pack_start(text_col, True, True, 0)
+        button = style_button(Gtk.Button(label="检查更新"), "tb-btn-secondary")
+        self.update_button = button
+        button.connect("clicked", self.on_check_update)
+        row.pack_end(button, False, False, 0)
+        self.update_link = Gtk.LinkButton.new_with_label(RELEASES_URL, "下载新版")
+        self.update_link.set_no_show_all(True)
+        row.pack_end(self.update_link, False, False, 0)
+        card.pack_start(row, False, False, 0)
+        return card
+
+    def on_check_update(self, _button):
+        self.update_label.set_text("正在检查更新…")
+        self.update_button.set_sensitive(False)
+        self.update_checker.check(True)
+
+    def on_update_result(self, result, error, _manual):
+        self.update_button.set_sensitive(True)
+        if error is not None:
+            self.update_label.set_text("检查更新失败，请稍后重试（当前 v%s）" % VERSION)
+        elif result["newer"]:
+            self.update_label.set_text("发现新版本 %s（当前 v%s）" % (result["tag"], VERSION))
+            self.update_link.set_uri(result["url"])
+            self.update_link.show()
+        else:
+            self.update_label.set_text("当前已是最新版本 v%s" % VERSION)
+            self.update_link.hide()
+
     def build_diagnostics_card(self):
         card = make_card()
 
@@ -600,6 +644,7 @@ class TypeBridgeWindow(Gtk.Window):
 
     def on_destroy(self, *_args):
         self.closed = True
+        self.update_checker.close()
 
     def on_export(self, _button):
         dialog = Gtk.FileChooserDialog(title="导出 TypeBridge 诊断日志", transient_for=self,
