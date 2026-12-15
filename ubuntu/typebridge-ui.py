@@ -21,7 +21,7 @@ def check_for_updates(window, manual=False):
             with urllib.request.urlopen(request, timeout=8) as response:
                 data = json.loads(response.read().decode("utf-8"))
             latest = str(data.get("tag_name", "")).strip()
-            current = "3.9.0"
+            current = (run_command(["dpkg-query", "-W", "-f=${Version}", "typebridge"]).stdout or "3.9.0").strip()
             def version_tuple(value):
                 numbers = re.findall(r"\d+", value)
                 return tuple(int(item) for item in numbers[:3]) if numbers else (0, 0, 0)
