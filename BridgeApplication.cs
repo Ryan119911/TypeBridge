@@ -242,7 +242,6 @@ namespace TypeBridgeApp
             connectionTimer.Tick += delegate { ConnectionTick(); };
             connectionTimer.Start();
             StartFileReceiver();
-            if (!autoStarted) CheckForUpdates(false);
 
 
             clipboardTimer.Interval = 600;
@@ -271,7 +270,10 @@ namespace TypeBridgeApp
                 }
             }
             if (!autoStarted)
+            {
                 ShowHotkeyTip();
+                CheckForUpdates(false);
+            }
             if (!configLoaded)
             {
                 // 首次运行：等消息循环真正跑起来再弹设置窗口。
