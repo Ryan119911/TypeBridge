@@ -84,6 +84,14 @@ Ubuntu 的位置保存在 `typebridge.ini` 的 `ubuntu_position=x,y`（Windows �
 - 键盘与鼠标可**联动**（一个键一起切），也可**分开**（两个快捷键各管一边，适合鼠标在 Windows 查资料、键盘在 Ubuntu 输入）。
 - **安装版**：独立的 `TypeBridgeSetup.exe` 会把程序装到固定目录并自动注册开始菜单，桌面快捷方式和开机自启可在安装时勾选；装好后也能在设置页「开机与快捷方式」里随时改。
 
+## 软件更新提示（下一版本）
+
+Windows 托盘程序（含开机自启）和 Ubuntu 常驻服务在启动约 15 秒后自动检查 GitHub 最新正式版，运行期间每 6 小时再检查。同一新版本在一次运行中自动通知一次；通知不抢焦点，不会自动下载、安装或重启。断网或 GitHub 暂时不可达时不影响键鼠共享。
+
+两端托盘菜单提供「检查更新」，发现新版后保留「下载新版本」入口；Windows 也可点击更新气泡。Ubuntu 设置页显示当前版本、检查结果和下载按钮，没有托盘时仍可使用。手动检查失败会明确提示，不能把失败当作已是最新版。检查仅访问公开 Release 元数据，不发送配置、地址或输入内容。
+
+旧版没有这项能力，需要先手动安装包含更新提示的新版本，之后发布更高版本时才能自动收到提醒。Linux 源码安装需同时复制 `typebridge_updates.py` 和 `typebridge_version.py`；DEB 构建会把实际发布版本写进随包版本文件，用户目录安装同样应复制这些模块。
+
 ## 连接测试与诊断日志
 
 以下功能从 3.8.4 正式版开始提供。
@@ -152,7 +160,7 @@ gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
 ```bash
 sudo apt install -y python3-gi gir1.2-gtk-3.0 xdotool
 install -Dm755 typebridge-ubuntu.py ~/.local/bin/typebridge.py
-install -m644 typebridge_protocol.py typebridge_files.py typebridge_diagnostics.py ~/.local/bin/
+install -m644 typebridge_protocol.py typebridge_files.py typebridge_diagnostics.py typebridge_updates.py typebridge_version.py ~/.local/bin/
 ```
 
 `~/.config/systemd/user/typebridge.service`：

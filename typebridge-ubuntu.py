@@ -56,6 +56,7 @@ import time
 from typebridge_files import FileReceiver, push_file, valid_file_dir
 from typebridge_protocol import LineBuffer, OutputBuffer
 from typebridge_diagnostics import write_log, install_exception_logging, safe_log
+from typebridge_updates import UpdateChecker, CHECK_INTERVAL
 
 install_exception_logging()
 
@@ -1894,6 +1895,45 @@ def _tray_notify(title, body):
 
 _NOTIFY_SEEN = {"key": "", "at": 0.0}
 
+_UPDATE = {"release": None, "notified": None, "checker": None}
+
+
+def _update_result(result, error, manual):
+    if error is not None:
+        log("update check failed: " + error)
+        if manual:
+            _tray_notify("检查更新失败", "无法取得正式版信息，请稍后重试")
+        return
+    _UPDATE["release"] = result if result["newer"] else None
+    refresh_tray()
+    if result["newer"]:
+        if manual or _UPDATE["notified"] != result["tag"]:
+            _UPDATE["notified"] = result["tag"]
+            _tray_notify("TypeBridge 有新版本 " + result["tag"],
+                         "请从托盘菜单或设置页下载新版；当前连接不受影响。")
+    elif manual:
+        _tray_notify("TypeBridge", "当前已是最新版本")
+
+
+def _check_updates(_item=None):
+    if _UPDATE["checker"] is not None:
+        _UPDATE["checker"].check(True)
+
+
+def _open_update_page(_item=None):
+    release = _UPDATE["release"]
+    if release is not None:
+        try:
+            subprocess.Popen(["xdg-open", release["url"]], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            _tray_notify("无法打开下载页", str(exc))
+
+
+def _periodic_update_check():
+    _UPDATE["checker"].check()
+    return True
+
 
 def _notify_throttled(title, body, window=10.0):
     """同样的提示在 window 秒内只弹一次——推边失败会每两秒重试一次，
@@ -2015,6 +2055,14 @@ def _build_tray_menu():
     settings = Gtk.MenuItem(label="打开设置…")
     settings.connect("activate", _tray_open_settings)
     menu.append(settings)
+
+    update = Gtk.MenuItem(label="检查更新…")
+    update.connect("activate", _check_updates)
+    menu.append(update)
+    if _UPDATE["release"] is not None:
+        download = Gtk.MenuItem(label="下载新版本 %s…" % _UPDATE["release"]["tag"])
+        download.connect("activate", _open_update_page)
+        menu.append(download)
 
     restart = Gtk.MenuItem(label="重启服务")
     restart.connect("activate", lambda *_: _systemctl_user("restart"))
@@ -2566,6 +2614,9 @@ def main():
     watch_clipboard()
     start_file_server()
     start_tray()
+    _UPDATE["checker"] = UpdateChecker(GLib.idle_add, _update_result)
+    GLib.timeout_add_seconds(15, _UPDATE["checker"].check)
+    GLib.timeout_add_seconds(CHECK_INTERVAL, _periodic_update_check)
     # 上一个进程可能把指针藏起来了（XFixes 的隐藏状态在服务端窗口上），启动先还原
     set_pointer_visible(True, force=True)
     # 反向共享：确保显示连接可用，再注册全局热键、挂 X 事件监听
@@ -2594,6 +2645,7 @@ def main():
     try:
         loop.run()
     finally:
+        _UPDATE["checker"].close()
         _leave("退出", tell_windows=True)
         _unregister_hotkey()
         release_mouse_buttons("exit")

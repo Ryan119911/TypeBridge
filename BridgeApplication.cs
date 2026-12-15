@@ -35,10 +35,6 @@ namespace TypeBridgeApp
         private readonly Timer connectionTimer = new Timer();
         private DateTime lastHookHealUtc = DateTime.UtcNow;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
-        private const string UpdateApiUrl = "https://api.github.com/repos/Ryan119911/TypeBridge/releases/latest";
-        private const string UpdatePageUrl = "https://github.com/Ryan119911/TypeBridge/releases/latest";
-        private bool updateCheckInProgress;
-        private bool updateNoticeShown;
 
 
         private TcpClient client;
@@ -174,8 +170,6 @@ namespace TypeBridgeApp
             toggleItem.Click += delegate { ToggleKeyboardMode(); };
             mouseToggleItem.Click += delegate { ToggleMouseMode(); };
             settingsItem.Text = "设置...";
-            ToolStripMenuItem updateItem = new ToolStripMenuItem("检查更新...");
-            updateItem.Click += delegate { CheckForUpdates(true); };
 
             settingsItem.Click += delegate { ShowSettings(false); };
             administratorItem.Text = AdministratorMode.IsEnabled
@@ -210,7 +204,7 @@ namespace TypeBridgeApp
             trayMenu.Items.Add(openRemoteDirItem);
             trayMenu.Items.Add(dropPadItem);
             trayMenu.Items.Add(settingsItem);
-            trayMenu.Items.Add(updateItem);
+            InitializeUpdates();
             InitializeDiagnosticsMenu();
             trayMenu.Items.Add(administratorItem);
             trayMenu.Items.Add(integrationSeparator);
@@ -272,7 +266,6 @@ namespace TypeBridgeApp
             if (!autoStarted)
             {
                 ShowHotkeyTip();
-                CheckForUpdates(false);
             }
             if (!configLoaded)
             {
@@ -288,53 +281,6 @@ namespace TypeBridgeApp
                 };
                 firstRunTimer.Start();
             }
-        }
-
-        private void CheckForUpdates(bool manual)
-        {
-            if (updateCheckInProgress) return;
-            updateCheckInProgress = true;
-            System.Threading.ThreadPool.QueueUserWorkItem(delegate
-            {
-                try
-                {
-                    string latest;
-                    string htmlUrl;
-                    using (System.Net.WebClient web = new System.Net.WebClient())
-                    {
-                        web.Headers["User-Agent"] = "TypeBridge/" + Application.ProductVersion;
-                        string payload = web.DownloadString(UpdateApiUrl);
-                        System.Collections.Generic.Dictionary<string, object> data =
-                            json.DeserializeObject(payload) as System.Collections.Generic.Dictionary<string, object>;
-                        latest = data != null && data.ContainsKey("tag_name") ? Convert.ToString(data["tag_name"]) : string.Empty;
-                        htmlUrl = data != null && data.ContainsKey("html_url") ? Convert.ToString(data["html_url"]) : UpdatePageUrl;
-                    }
-                    Version current = new Version(Application.ProductVersion ?? "0.0.0.0");
-                    Version available;
-                    string normalized = (latest ?? string.Empty).Trim().TrimStart('v');
-                    if (!Version.TryParse(normalized, out available) || available <= current)
-                    {
-                        if (manual) ShowTrayTip("TypeBridge", "当前已是最新版本");
-                        return;
-                    }
-                    hotkeyForm.BeginInvoke(new Action(delegate
-                    {
-                        if (updateNoticeShown) return;
-                        updateNoticeShown = true;
-                        if (MessageBox.Show("发现 TypeBridge 新版本 " + latest + ".\r\n\r\n现在打开下载页面吗？",
-                            "TypeBridge 更新提示", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                        {
-                            try { System.Diagnostics.Process.Start(htmlUrl); } catch { }
-                        }
-                    }));
-                }
-                catch (Exception error)
-                {
-                    Log.Write("update check failed: " + error.Message);
-                    if (manual) ShowTrayTip("检查更新失败", "无法连接 GitHub");
-                }
-                finally { updateCheckInProgress = false; }
-            });
         }
 
         private void RestartAsAdministrator()
@@ -1055,6 +1001,8 @@ namespace TypeBridgeApp
                 disposed = true;
                 Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
                 connectionTimer.Stop();
+                updateTimer.Stop();
+                updateTimer.Dispose();
                 clipboardTimer.Stop();
                 receiverRunning = false;
                 if (fileListener != null) { try { fileListener.Stop(); } catch { } }
