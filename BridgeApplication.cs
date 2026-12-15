@@ -242,7 +242,7 @@ namespace TypeBridgeApp
             connectionTimer.Tick += delegate { ConnectionTick(); };
             connectionTimer.Start();
             StartFileReceiver();
-            CheckForUpdates(false);
+            if (!autoStarted) CheckForUpdates(false);
 
 
             clipboardTimer.Interval = 600;
